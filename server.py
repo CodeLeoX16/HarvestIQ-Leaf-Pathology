@@ -1,27 +1,18 @@
-
-import os
 import io
 import json
+import os
+from typing import Any, Dict, Optional
+
 import torch
-
-from PIL import Image
 from dotenv import load_dotenv
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-
-from transformers import (
-    AutoImageProcessor,
-    AutoModelForImageClassification
-)
-
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from google import genai
-
-
-# =========================================================
-# 1. ENVIRONMENT CONFIGURATION
-# =========================================================
+from google.genai import types
+from PIL import Image
+from transformers import AutoImageProcessor, AutoModelForImageClassification
 
 load_dotenv()
 
@@ -35,168 +26,75 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-DEVICE = torch.device(
-    "cuda" if torch.cuda.is_available() else "cpu"
+# =========================================================
+# 1. GEMINI CLIENT INITIALIZATION
+# =========================================================
+
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+ai_client: Optional[genai.Client] = (
+    genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 )
 
+if ai_client is None:
+    print("Warning: GEMINI_API_KEY not found. Gemini diagnostics/enrichment disabled.")
+
+# =========================================================
+# 2. LOCAL VISION MODEL INITIALIZATION
+# =========================================================
+
+DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 MODEL_ID = "wambugu71/crop_leaf_diseases_vit"
-
-
-# =========================================================
-# 2. GEMINI API KEY ROTATION
-# =========================================================
-
-GEMINI_API_KEYS = [
-    os.getenv("GEMINI_API_KEY_1"),
-    os.getenv("GEMINI_API_KEY_2"),
-    os.getenv("GEMINI_API_KEY_3")
-]
-
-# Remove missing or empty keys
-GEMINI_API_KEYS = [
-    key.strip()
-    for key in GEMINI_API_KEYS
-    if key and key.strip()
-]
-
-# Optional backward compatibility with the old variable
-old_key = os.getenv("GEMINI_API_KEY")
-
-if old_key and old_key.strip() and old_key.strip() not in GEMINI_API_KEYS:
-    GEMINI_API_KEYS.append(old_key.strip())
-
-
-def get_gemini_clients():
-    clients = []
-
-    for index, key in enumerate(GEMINI_API_KEYS, start=1):
-        try:
-            client = genai.Client(api_key=key)
-            clients.append(client)
-
-            print(f"Gemini API client {index} initialized.")
-
-        except Exception as error:
-            print(
-                f"Gemini client {index} initialization failed:",
-                repr(error)
-            )
-
-    return clients
-
-
-gemini_clients = get_gemini_clients()
-
-
-def generate_json_with_rotation(**kwargs):
-    """
-    Attempts Gemini requests using each configured API key.
-
-    If one key fails, the next key is tried.
-    Returns parsed JSON or None if every key fails.
-    """
-
-    if not gemini_clients:
-        print("No Gemini API clients are configured.")
-        return None
-
-    for index, client in enumerate(gemini_clients, start=1):
-
-        try:
-            print(f"Trying Gemini API client {index}...")
-
-            response = client.models.generate_content(**kwargs)
-
-            if not response.text:
-                raise ValueError("Gemini returned an empty response.")
-
-            result = json.loads(response.text)
-
-            if not isinstance(result, dict):
-                raise ValueError("Gemini response is not a JSON object.")
-
-            print(f"Gemini request successful using client {index}.")
-
-            return result
-
-        except Exception as error:
-
-            print(
-                f"Gemini API client {index} failed:",
-                repr(error)
-            )
-
-            if index < len(gemini_clients):
-                print("Trying the next Gemini API key...")
-
-    print("All Gemini API keys failed.")
-
-    return None
-
-
-if gemini_clients:
-    print(
-        f"Gemini Universal Plant Pathology API connected. "
-        f"{len(gemini_clients)} client(s) configured."
-    )
-else:
-    print(
-        "WARNING: No Gemini API keys configured. "
-        "Universal plant diagnosis will be unavailable."
-    )
-
-
-# =========================================================
-# 3. LOCAL MODEL INITIALIZATION
-# =========================================================
 
 print(f"Loading HarvestIQ AI Vision Engine on device: {DEVICE}...")
 
-processor = None
-model = None
+processor: Optional[AutoImageProcessor] = None
+model: Optional[AutoModelForImageClassification] = None
 
 try:
     processor = AutoImageProcessor.from_pretrained(MODEL_ID)
+    model = AutoModelForImageClassification.from_pretrained(MODEL_ID)
 
-    model = AutoModelForImageClassification.from_pretrained(
-        MODEL_ID
-    )
-
-    # Load optional model weights
     if os.path.exists("model.pth"):
-
-        model.load_state_dict(
-            torch.load(
-                "model.pth",
-                map_location=DEVICE
-            )
-        )
-
-        print("Local model weights loaded successfully.")
+        state_dict = torch.load("model.pth", map_location=DEVICE)
+        try:
+            model.load_state_dict(state_dict)
+            print("Local model weights loaded successfully from model.pth.")
+        except Exception as weight_err:
+            print("Skipping incompatible model.pth weights:", repr(weight_err))
 
     model.to(DEVICE)
     model.eval()
-
     print("Local vision model loaded successfully.")
-
 except Exception as error:
-
     print("Local model initialization failed:", repr(error))
-
     processor = None
     model = None
 
 
+def normalize_lang(language: Optional[str]) -> str:
+    return "bn" if language and str(language).strip().lower().startswith("bn") else "en"
+
+
 # =========================================================
-# 4. UNIVERSAL GEMINI PLANT DIAGNOSIS
+# 3. GEMINI DIAGNOSIS & ENRICHMENT HELPERS
 # =========================================================
 
 def diagnose_with_gemini(
     image_bytes: bytes,
-    mime_type: str = "image/jpeg"
-):
+    mime_type: str = "image/jpeg",
+    language: str = "en",
+) -> Optional[Dict[str, Any]]:
+    if ai_client is None:
+        return None
 
-    prompt = """
+    lang = normalize_lang(language)
+    lang_instruction = (
+        "Write ALL text values in clear, natural Bengali (বাংলা), while keeping the exact English JSON keys."
+        if lang == "bn"
+        else "Write ALL text values in clear English, keeping the exact JSON keys."
+    )
+
+    prompt = f"""
 You are an expert plant pathologist and botanist.
 
 Analyze the uploaded leaf image from any tree, agricultural
@@ -204,6 +102,8 @@ crop, fruit, or plant.
 
 Identify the host plant and diagnose any visible pathology,
 pests, nutritional deficiencies, or healthy condition.
+
+{lang_instruction}
 
 Important:
 - Do not invent a disease if visual evidence is insufficient.
@@ -215,104 +115,90 @@ Important:
 
 Return ONLY a raw JSON object with this exact structure:
 
-{
+{{
   "plantName": "Common plant/tree name",
   "conditionName": "Specific disease or health status",
   "healthStatus": "Healthy, Infected, or Inconclusive",
   "pathogenType": "Fungal, Bacterial, Viral, Pest, Nutritional, or None",
   "confidenceScore": 95.0,
-  "severityRating": "None, Mild, Moderate, Severe, or None",
-  "symptoms": [
-    "Detailed visual symptom 1",
-    "Detailed visual symptom 2",
-    "Detailed visual symptom 3"
-  ],
-  "causes": [
-    "Pathogen name or abiotic root cause 1",
-    "Cause 2"
-  ],
-  "treatments": [
-    "Immediate chemical or physical action 1",
-    "Action 2",
-    "Action 3"
-  ],
-  "organicRemedies": [
-    "Organic or eco-friendly remedy 1",
-    "Remedy 2"
-  ],
-  "preventions": [
-    "Long-term prevention protocol 1",
-    "Protocol 2",
-    "Protocol 3"
-  ]
-}
+  "severityRating": "None or Mild or Moderate or Severe",
+  "symptoms": ["Detailed visual symptom 1", "Detailed visual symptom 2", "Detailed visual symptom 3"],
+  "causes": ["Pathogen name or abiotic root cause 1", "Cause 2"],
+  "treatments": ["Immediate chemical/physical action 1", "Action 2", "Action 3"],
+  "organicRemedies": ["Organic/eco-friendly remedy 1", "Remedy 2"],
+  "preventions": ["Long-term prevention protocol 1", "Protocol 2", "Protocol 3"]
+}}
 """
+    try:
+        image_part = types.Part.from_bytes(
+            data=image_bytes,
+            mime_type=mime_type or "image/jpeg",
+        )
+        response = ai_client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=[prompt, image_part],
+            config={"response_mime_type": "application/json"},
+        )
+        if not response.text:
+            return None
+        return json.loads(response.text)
+    except Exception as err:
+        print(f"Gemini Universal Diagnostics Error: {err}")
+        return None
 
-    result = generate_json_with_rotation(
-        model="gemini-2.5-flash",
-        contents=[
-            {
-                "role": "user",
-                "parts": [
-                    {"text": prompt},
-                    {
-                        "inline_data": {
-                            "mime_type": mime_type,
-                            "data": image_bytes
-                        }
-                    }
-                ]
-            }
-        ],
-        config={
-            "response_mime_type": "application/json"
-        }
-    )
-
-    return result
-
-
-# =========================================================
-# 5. LOCAL PREDICTION ENRICHMENT
-# =========================================================
 
 def enrich_local_prediction(
     plant: str,
     disease: str,
-    is_healthy: bool
-):
+    is_healthy: bool,
+    language: str = "en",
+) -> Dict[str, Any]:
+    lang = normalize_lang(language)
 
     if is_healthy:
-
+        if lang == "bn":
+            return {
+                "symptoms": [
+                    "পাতার কলা স্বাভাবিক সতেজ, ক্লোরোফিলের বণ্টন সুষম এবং কিনারা সুস্থ রয়েছে।"
+                ],
+                "causes": [
+                    "পর্যাপ্ত আলো, মাটিতে সুষম আর্দ্রতা এবং সঠিক পুষ্টি।"
+                ],
+                "treatments": [
+                    "নিয়মিত জলসেচ এবং সুষম এন-পি-কে (N-P-K) সার প্রয়োগ বজায় রাখুন।"
+                ],
+                "organicRemedies": [
+                    "কম্পোস্ট টি বা সামুদ্রিক কেল্প স্প্রে জৈব উদ্দীপক হিসেবে ব্যবহার করতে পারেন।"
+                ],
+                "preventions": [
+                    "নিয়মিত পাতা পরীক্ষা করুন এবং গাছের গোড়া আগাছামুক্ত রাখুন।"
+                ],
+            }
         return {
             "symptoms": [
-                "Leaf tissue exhibits normal turgor, "
-                "uniform chlorophyll distribution, "
-                "and healthy blade margins."
+                "Leaf tissue exhibits normal turgor, uniform chlorophyll distribution, and healthy blade margins."
             ],
-
             "causes": [
-                "Adequate light intensity, balanced soil "
-                "hydration, and optimal nutrition."
+                "Adequate light intensity, balanced soil hydration, and optimal nutrition."
             ],
-
             "treatments": [
-                "Continue standard irrigation and balanced "
-                "seasonal N-P-K feeding cycles."
+                "Continue standard irrigation and balanced seasonal N-P-K feeding cycles."
             ],
-
             "organicRemedies": [
-                "Apply compost tea or foliar sea-kelp spray "
-                "as an organic growth enhancer."
+                "Apply compost tea or foliar sea-kelp spray as an organic growth enhancer."
             ],
-
             "preventions": [
-                "Routinely inspect foliage for pest introduction "
-                "and keep tree basins weed-free."
-            ]
+                "Routinely inspect foliage for pest introduction and keep tree basins weed-free."
+            ],
         }
 
-    prompt = f"""
+    if ai_client is not None:
+        lang_rule = (
+            "Write every string value in natural Bengali (বাংলা), keeping the exact English JSON keys."
+            if lang == "bn"
+            else "Write every string value in clear English, keeping the exact English JSON keys."
+        )
+        prompt = f"""
 You are an expert agricultural scientist.
 
 Provide a practical treatment prescription for:
@@ -320,340 +206,243 @@ Provide a practical treatment prescription for:
 Plant: {plant}
 Detected condition: {disease}
 
+{lang_rule}
+
 Strictly return JSON with these keys:
 
 {{
-    "symptoms": ["3 visual symptoms"],
-    "causes": ["2 possible root causes"],
-    "treatments": ["3 actionable treatments"],
-    "organicRemedies": ["2 organic remedies"],
-    "preventions": ["3 preventive steps"]
+  "symptoms": ["3 bullet items"],
+  "causes": ["2 root causes"],
+  "treatments": ["3 actionable treatments"],
+  "organicRemedies": ["2 organic cures"],
+  "preventions": ["3 preventive steps"]
 }}
-
-Give scientifically responsible advice.
-Do not recommend unnecessary chemical applications.
 """
+        try:
+            res = ai_client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=prompt,
+                config={"response_mime_type": "application/json"},
+            )
+            if res.text:
+                return json.loads(res.text)
+        except Exception as err:
+            print(f"Gemini Enrichment Error: {err}")
 
-    result = generate_json_with_rotation(
-        model="gemini-2.5-flash",
-        contents=prompt,
-        config={
-            "response_mime_type": "application/json"
+    if lang == "bn":
+        return {
+            "symptoms": [
+                "পাতায় দাগ, শুকিয়ে যাওয়া ক্ষত বা কিনারায় হলুদাভাব দেখা যাচ্ছে।"
+            ],
+            "causes": [
+                "আর্দ্রতা ও পাতার ভেজা ভাবের কারণে ছত্রাক বা জীবাণুর সংক্রমণ।"
+            ],
+            "treatments": [
+                "আক্রান্ত পাতা বা ডাল ছাঁটাই করুন এবং অনুমোদিত কপার হাইড্রোক্সাইড বা ছত্রাকনাশক ব্যবহার করুন।"
+            ],
+            "organicRemedies": [
+                "০.৫% কোল্ড-প্রেসড নিম তেল বা পটাশিয়াম বাইকার্বোনেট স্প্রে করুন।"
+            ],
+            "preventions": [
+                "ড্রিপ ইরিগেশন ব্যবহার করুন এবং গাছে পর্যাপ্ত বায়ু চলাচলের জায়গা রাখুন।"
+            ],
         }
-    )
 
-    if result:
-        return result
-
-    # Generic fallback if every Gemini key fails
     return {
         "symptoms": [
-            "Visible lesions, necrotic leaf spots, "
-            "or chlorotic foliage margins."
+            "Visible lesions, necrotic leaf spots, or chlorotic foliage margins."
         ],
-
         "causes": [
-            "Possible fungal infection or environmental stress."
+            "Fungal spore incubation accelerated by moisture and leaf humidity."
         ],
-
         "treatments": [
-            "Remove severely affected leaves.",
-            "Improve airflow around the plant.",
-            "Use an appropriate registered treatment "
-            "after confirming the disease."
+            "Prune affected branches. Apply registered copper hydroxide or systemic fungicide."
         ],
-
         "organicRemedies": [
-            "Use an appropriate organic treatment "
-            "after identifying the cause."
+            "Spray cold-pressed emulsified neem oil (0.5%) or potassium bicarbonate."
         ],
-
         "preventions": [
-            "Avoid excessive leaf wetness.",
-            "Maintain proper spacing and airflow.",
-            "Inspect plants regularly for early symptoms."
-        ]
+            "Transition to drip irrigation; maintain canopy spacing for optimal air circulation."
+        ],
     }
 
 
 # =========================================================
-# 6. DIAGNOSIS API
+# 4. DIAGNOSIS ENDPOINT
 # =========================================================
 
 @app.post("/api/diagnose")
 async def diagnose_leaf(
-    leafImage: UploadFile = File(...)
+    leafImage: UploadFile = File(...),
+    language: str = Form("en"),
 ):
+    lang = normalize_lang(language)
 
-    # Validate uploaded file
     if not leafImage.content_type or not leafImage.content_type.startswith("image/"):
-
         raise HTTPException(
             status_code=400,
-            detail="The uploaded file is not a valid image."
+            detail="আপলোড করা ফাইলটি বৈধ ছবি নয়।" if lang == "bn" else "The uploaded file is not a valid image.",
         )
 
     image_bytes = await leafImage.read()
-
     if not image_bytes:
         raise HTTPException(
             status_code=400,
-            detail="Uploaded image is empty."
+            detail="আপলোড করা ছবিটি খালি।" if lang == "bn" else "Uploaded image is empty.",
         )
 
     try:
-        # Verify that the uploaded file is a valid image
-        pil_image = Image.open(
-            io.BytesIO(image_bytes)
-        ).convert("RGB")
-
+        pil_image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     except Exception:
-
         raise HTTPException(
             status_code=400,
-            detail="Unable to read the uploaded image."
+            detail="আপলোড করা ছবিটি পড়া যাচ্ছে না।" if lang == "bn" else "Unable to read the uploaded image.",
         )
 
-    local_result = None
+    local_result: Optional[Dict[str, Any]] = None
     local_predicted_invalid = False
 
-    # -----------------------------------------------------
-    # STEP 1: LOCAL MODEL INFERENCE
-    # -----------------------------------------------------
-
+    # Step 1: Local Vision Transformer inference
     if model is not None and processor is not None:
-
         try:
-
-            inputs = processor(
-                images=pil_image,
-                return_tensors="pt"
-            ).to(DEVICE)
+            inputs = processor(images=pil_image, return_tensors="pt").to(DEVICE)
 
             with torch.no_grad():
-
                 outputs = model(**inputs)
+                probs = torch.nn.functional.softmax(outputs.logits[0], dim=0)
+                confidence, predicted_idx = torch.max(probs, dim=0)
 
-                probs = torch.nn.functional.softmax(
-                    outputs.logits[0],
-                    dim=0
-                )
+            raw_label = model.config.id2label[predicted_idx.item()]
+            conf_percentage = round(confidence.item() * 100, 1)
 
-                confidence, predicted_idx = torch.max(
-                    probs,
-                    dim=0
-                )
+            print(f"Local prediction: {raw_label} | Confidence: {conf_percentage}%")
 
-            raw_label = model.config.id2label[
-                predicted_idx.item()
-            ]
-
-            conf_percentage = round(
-                confidence.item() * 100,
-                1
-            )
-
-            print(
-                f"Local prediction: {raw_label} "
-                f"| Confidence: {conf_percentage}%"
-            )
-
-            # Check invalid or low-confidence prediction
-            if (
-                raw_label.strip().lower() == "invalid"
-                or conf_percentage < 65.0
-            ):
-
+            if raw_label.strip().lower() == "invalid" or conf_percentage < 65.0:
                 local_predicted_invalid = True
-
             else:
-
                 parts = raw_label.split("___")
-
-                plant_name = (
-                    parts[0]
-                    .replace("_", " ")
-                    .title()
-                )
-
+                plant_name = parts[0].replace("_", " ").title()
                 disease_name = (
                     parts[1].replace("_", " ").title()
                     if len(parts) > 1
                     else "Healthy"
                 )
-
-                is_healthy = (
-                    "healthy" in disease_name.lower()
-                )
+                is_healthy = "healthy" in disease_name.lower()
 
                 enriched = enrich_local_prediction(
                     plant_name,
                     disease_name,
-                    is_healthy
+                    is_healthy,
+                    language=lang,
                 )
 
                 local_result = {
-
                     "plantName": plant_name,
-
                     "conditionName": disease_name,
-
-                    "healthStatus": (
-                        "Healthy" if is_healthy else "Infected"
-                    ),
-
-                    "pathogenType": (
-                        "None" if is_healthy else "Fungal/Bacterial"
-                    ),
-
+                    "healthStatus": "Healthy" if is_healthy else "Infected",
+                    "pathogenType": "None" if is_healthy else "Fungal/Bacterial",
                     "confidenceScore": conf_percentage,
-
                     "severityRating": (
                         "None"
                         if is_healthy
-                        else (
-                            "Severe"
-                            if conf_percentage > 85
-                            else "Moderate"
-                        )
+                        else ("Severe" if conf_percentage > 85 else "Moderate")
                     ),
-
                     "symptoms": enriched.get("symptoms", []),
-
                     "causes": enriched.get("causes", []),
-
                     "treatments": enriched.get("treatments", []),
-
-                    "organicRemedies": enriched.get(
-                        "organicRemedies", []
-                    ),
-
-                    "preventions": enriched.get("preventions", [])
+                    "organicRemedies": enriched.get("organicRemedies", []),
+                    "preventions": enriched.get("preventions", []),
                 }
-
-        except Exception as error:
-
-            print(
-                "Local model inference error:",
-                repr(error)
-            )
-
+        except Exception as err:
+            print("Local model inference error:", err)
             local_predicted_invalid = True
-
     else:
-
         print("Local model unavailable. Using Gemini fallback.")
-
         local_predicted_invalid = True
 
-    # -----------------------------------------------------
-    # STEP 2: GEMINI UNIVERSAL DIAGNOSIS
-    # -----------------------------------------------------
-
+    # Step 2: Gemini universal diagnosis when local prediction is low-confidence/unavailable
     if local_predicted_invalid or not local_result:
-
-        print(
-            "Routing specimen to Universal "
-            "Tree & Plant Diagnostician..."
-        )
-
+        print("Routing specimen to Universal Tree & Plant Diagnostician...")
         gemini_result = diagnose_with_gemini(
             image_bytes,
-            leafImage.content_type
+            leafImage.content_type,
+            language=lang,
         )
-
         if gemini_result:
+            return JSONResponse(content=gemini_result)
 
-            return JSONResponse(
-                content=gemini_result
-            )
-
-    # -----------------------------------------------------
-    # STEP 3: RETURN LOCAL MODEL RESULT
-    # -----------------------------------------------------
-
+    # Step 3: Return local model result if available
     if local_result:
+        return JSONResponse(content=local_result)
 
+    # Step 4: Final fallback response
+    if lang == "bn":
         return JSONResponse(
-            content=local_result
+            content={
+                "plantName": "অশনাক্ত উদ্ভিদ / নমুনা",
+                "conditionName": "নমুনাটি মডেলের আওতার বাইরে",
+                "healthStatus": "Inconclusive",
+                "pathogenType": "None",
+                "confidenceScore": 0.0,
+                "severityRating": "None",
+                "symptoms": [
+                    "স্থানীয় মডেল বা জেমিনি এই নমুনাটি শনাক্ত করতে পারেনি।"
+                ],
+                "causes": [
+                    "নমুনাটি অসমর্থিত হতে পারে অথবা ডায়াগনসিস পরিষেবা সাময়িকভাবে অনুপলব্ধ।"
+                ],
+                "treatments": [
+                    "স্পষ্ট আলোয় পুরো পাতা ও দৃশ্যমান লক্ষণসহ অন্য একটি ছবি দিয়ে চেষ্টা করুন।"
+                ],
+                "organicRemedies": [
+                    "নির্ভরযোগ্য রোগ নির্ণয় ছাড়া কোনো চিকিৎসা পরামর্শ দেওয়া সম্ভব নয়।"
+                ],
+                "preventions": [
+                    "স্বাভাবিক প্রাকৃতিক আলোয় পাতাটি মাঝখানে রেখে ছবি তুলুন।"
+                ],
+            }
         )
-
-    # -----------------------------------------------------
-    # STEP 4: FINAL FALLBACK
-    # -----------------------------------------------------
 
     return JSONResponse(
         content={
-
             "plantName": "Unrecognized Tree / Specimen",
-
             "conditionName": "Specimen Out of Model Scope",
-
             "healthStatus": "Inconclusive",
-
             "pathogenType": "None",
-
             "confidenceScore": 0.0,
-
             "severityRating": "None",
-
             "symptoms": [
-                "The uploaded specimen could not be classified "
-                "by the local model or Gemini."
+                "The uploaded specimen could not be classified by the local model or Gemini."
             ],
-
             "causes": [
-                "The specimen may be unsupported or the "
-                "diagnosis services may be unavailable."
+                "The specimen may be unsupported or the diagnosis services may be unavailable."
             ],
-
             "treatments": [
-                "Try another clear image showing the entire leaf "
-                "and its visible symptoms."
+                "Try another clear image showing the entire leaf and its visible symptoms."
             ],
-
             "organicRemedies": [
-                "No treatment recommendation is available "
-                "without a reliable diagnosis."
+                "No treatment recommendation is available without a reliable diagnosis."
             ],
-
             "preventions": [
-                "Ensure leaves are centered under clear "
-                "natural lighting."
-            ]
+                "Ensure leaves are centered under clear natural lighting."
+            ],
         }
     )
 
 
 # =========================================================
-# 7. SERVE FRONTEND
+# 5. SERVE FRONTEND
 # =========================================================
 
-app.mount(
-    "/",
-    StaticFiles(
-        directory="public",
-        html=True
-    ),
-    name="public"
-)
+app.mount("/", StaticFiles(directory="public", html=True), name="public")
 
 
 # =========================================================
-# 8. START SERVER
+# 6. START SERVER
 # =========================================================
 
 if __name__ == "__main__":
-
     import uvicorn
 
-    port = int(
-        os.environ.get("PORT", 8000)
-    )
-
-    uvicorn.run(
-        "server:app",
-        host="0.0.0.0",
-        port=port,
-        reload=False
-    )
+    port = int(os.environ.get("PORT", 8000))
+    uvicorn.run("server:app", host="0.0.0.0", port=port, reload=False)
