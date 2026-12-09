@@ -1,7 +1,7 @@
 import io
 import json
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import torch
 from dotenv import load_dotenv
@@ -12,7 +12,16 @@ from fastapi.staticfiles import StaticFiles
 from google import genai
 from google.genai import types
 from PIL import Image
-from transformers import AutoImageProcessor, AutoModelForImageClassification
+
+try:
+    from transformers import AutoImageProcessor, AutoModelForImageClassification
+
+    TRANSFORMERS_AVAILABLE = True
+except Exception as import_err:
+    print("Transformers unavailable (skipping local ViT model):", repr(import_err))
+    AutoImageProcessor = None
+    AutoModelForImageClassification = None
+    TRANSFORMERS_AVAILABLE = False
 
 load_dotenv()
 
@@ -27,48 +36,75 @@ app.add_middleware(
 )
 
 # =========================================================
-# 1. GEMINI CLIENT INITIALIZATION
+# 1. GEMINI CLIENT INITIALIZATION (WITH MULTI-KEY FAILOVER)
 # =========================================================
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-ai_client: Optional[genai.Client] = (
-    genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
-)
 
-if ai_client is None:
-    print("Warning: GEMINI_API_KEY not found. Gemini diagnostics/enrichment disabled.")
+def _collect_gemini_keys() -> List[str]:
+    keys: List[str] = []
+    primary = (os.getenv("GEMINI_API_KEY") or "").strip()
+    if primary:
+        keys.append(primary)
+    for idx in range(1, 10):
+        val = (os.getenv(f"GEMINI_API_KEY_{idx}") or "").strip()
+        if val and val not in keys:
+            keys.append(val)
+    return keys
+
+
+GEMINI_KEYS = _collect_gemini_keys()
+ai_clients: List[genai.Client] = [genai.Client(api_key=k) for k in GEMINI_KEYS]
+
+if not ai_clients:
+    print("Warning: No GEMINI_API_KEY found. Gemini diagnostics/enrichment disabled.")
+
+
+def _generate_with_failover(contents: Any) -> Optional[str]:
+    for i, client in enumerate(ai_clients):
+        try:
+            response = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=contents,
+                config={"response_mime_type": "application/json"},
+            )
+            if response.text:
+                return response.text
+        except Exception as err:
+            print(f"Gemini key #{i + 1} failed: {err}")
+    return None
+
 
 # =========================================================
-# 2. LOCAL VISION MODEL INITIALIZATION
+# 2. LOCAL VISION MODEL INITIALIZATION (OPTIONAL FALLBACK)
 # =========================================================
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 MODEL_ID = "wambugu71/crop_leaf_diseases_vit"
 
-print(f"Loading HarvestIQ AI Vision Engine on device: {DEVICE}...")
+processor: Optional[Any] = None
+model: Optional[Any] = None
 
-processor: Optional[AutoImageProcessor] = None
-model: Optional[AutoModelForImageClassification] = None
+if TRANSFORMERS_AVAILABLE:
+    print(f"Loading HarvestIQ AI Vision Engine on device: {DEVICE}...")
+    try:
+        processor = AutoImageProcessor.from_pretrained(MODEL_ID)
+        model = AutoModelForImageClassification.from_pretrained(MODEL_ID)
 
-try:
-    processor = AutoImageProcessor.from_pretrained(MODEL_ID)
-    model = AutoModelForImageClassification.from_pretrained(MODEL_ID)
+        if os.path.exists("model.pth"):
+            state_dict = torch.load("model.pth", map_location=DEVICE)
+            try:
+                model.load_state_dict(state_dict)
+                print("Local model weights loaded successfully from model.pth.")
+            except Exception as weight_err:
+                print("Skipping incompatible model.pth weights:", repr(weight_err))
 
-    if os.path.exists("model.pth"):
-        state_dict = torch.load("model.pth", map_location=DEVICE)
-        try:
-            model.load_state_dict(state_dict)
-            print("Local model weights loaded successfully from model.pth.")
-        except Exception as weight_err:
-            print("Skipping incompatible model.pth weights:", repr(weight_err))
-
-    model.to(DEVICE)
-    model.eval()
-    print("Local vision model loaded successfully.")
-except Exception as error:
-    print("Local model initialization failed:", repr(error))
-    processor = None
-    model = None
+        model.to(DEVICE)
+        model.eval()
+        print("Local vision model loaded successfully.")
+    except Exception as error:
+        print("Local model initialization failed:", repr(error))
+        processor = None
+        model = None
 
 
 def normalize_lang(language: Optional[str]) -> str:
@@ -84,7 +120,7 @@ def diagnose_with_gemini(
     mime_type: str = "image/jpeg",
     language: str = "en",
 ) -> Optional[Dict[str, Any]]:
-    if ai_client is None:
+    if not ai_clients:
         return None
 
     lang = normalize_lang(language)
@@ -134,14 +170,10 @@ Return ONLY a raw JSON object with this exact structure:
             data=image_bytes,
             mime_type=mime_type or "image/jpeg",
         )
-        response = ai_client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=[prompt, image_part],
-            config={"response_mime_type": "application/json"},
-        )
-        if not response.text:
+        raw_text = _generate_with_failover([prompt, image_part])
+        if not raw_text:
             return None
-        return json.loads(response.text)
+        return json.loads(raw_text)
     except Exception as err:
         print(f"Gemini Universal Diagnostics Error: {err}")
         return None
@@ -192,7 +224,7 @@ def enrich_local_prediction(
             ],
         }
 
-    if ai_client is not None:
+    if ai_clients:
         lang_rule = (
             "Write every string value in natural Bengali (বাংলা), keeping the exact English JSON keys."
             if lang == "bn"
@@ -219,13 +251,9 @@ Strictly return JSON with these keys:
 }}
 """
         try:
-            res = ai_client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=prompt,
-                config={"response_mime_type": "application/json"},
-            )
-            if res.text:
-                return json.loads(res.text)
+            raw_text = _generate_with_failover(prompt)
+            if raw_text:
+                return json.loads(raw_text)
         except Exception as err:
             print(f"Gemini Enrichment Error: {err}")
 
@@ -268,7 +296,7 @@ Strictly return JSON with these keys:
 
 
 # =========================================================
-# 4. DIAGNOSIS ENDPOINT
+# 4. DIAGNOSIS ENDPOINT (GEMINI FIRST, LOCAL MODEL FALLBACK)
 # =========================================================
 
 @app.post("/api/diagnose")
@@ -299,10 +327,18 @@ async def diagnose_leaf(
             detail="আপলোড করা ছবিটি পড়া যাচ্ছে না।" if lang == "bn" else "Unable to read the uploaded image.",
         )
 
-    local_result: Optional[Dict[str, Any]] = None
-    local_predicted_invalid = False
+    # Step 1: Universal Gemini diagnosis first
+    if ai_clients:
+        print("Routing specimen to Gemini Universal Diagnostician first...")
+        gemini_result = diagnose_with_gemini(
+            image_bytes,
+            leafImage.content_type,
+            language=lang,
+        )
+        if gemini_result:
+            return JSONResponse(content=gemini_result)
 
-    # Step 1: Local Vision Transformer inference
+    # Step 2: Local Vision Transformer fallback when Gemini is unavailable/fails
     if model is not None and processor is not None:
         try:
             inputs = processor(images=pil_image, return_tensors="pt").to(DEVICE)
@@ -315,11 +351,9 @@ async def diagnose_leaf(
             raw_label = model.config.id2label[predicted_idx.item()]
             conf_percentage = round(confidence.item() * 100, 1)
 
-            print(f"Local prediction: {raw_label} | Confidence: {conf_percentage}%")
+            print(f"Fallback local prediction: {raw_label} | Confidence: {conf_percentage}%")
 
-            if raw_label.strip().lower() == "invalid" or conf_percentage < 65.0:
-                local_predicted_invalid = True
-            else:
+            if raw_label.strip().lower() != "invalid" and conf_percentage >= 85.0:
                 parts = raw_label.split("___")
                 plant_name = parts[0].replace("_", " ").title()
                 disease_name = (
@@ -336,46 +370,29 @@ async def diagnose_leaf(
                     language=lang,
                 )
 
-                local_result = {
-                    "plantName": plant_name,
-                    "conditionName": disease_name,
-                    "healthStatus": "Healthy" if is_healthy else "Infected",
-                    "pathogenType": "None" if is_healthy else "Fungal/Bacterial",
-                    "confidenceScore": conf_percentage,
-                    "severityRating": (
-                        "None"
-                        if is_healthy
-                        else ("Severe" if conf_percentage > 85 else "Moderate")
-                    ),
-                    "symptoms": enriched.get("symptoms", []),
-                    "causes": enriched.get("causes", []),
-                    "treatments": enriched.get("treatments", []),
-                    "organicRemedies": enriched.get("organicRemedies", []),
-                    "preventions": enriched.get("preventions", []),
-                }
+                return JSONResponse(
+                    content={
+                        "plantName": plant_name,
+                        "conditionName": disease_name,
+                        "healthStatus": "Healthy" if is_healthy else "Infected",
+                        "pathogenType": "None" if is_healthy else "Fungal/Bacterial",
+                        "confidenceScore": conf_percentage,
+                        "severityRating": (
+                            "None"
+                            if is_healthy
+                            else ("Severe" if conf_percentage > 85 else "Moderate")
+                        ),
+                        "symptoms": enriched.get("symptoms", []),
+                        "causes": enriched.get("causes", []),
+                        "treatments": enriched.get("treatments", []),
+                        "organicRemedies": enriched.get("organicRemedies", []),
+                        "preventions": enriched.get("preventions", []),
+                    }
+                )
         except Exception as err:
-            print("Local model inference error:", err)
-            local_predicted_invalid = True
-    else:
-        print("Local model unavailable. Using Gemini fallback.")
-        local_predicted_invalid = True
+            print("Local model fallback error:", err)
 
-    # Step 2: Gemini universal diagnosis when local prediction is low-confidence/unavailable
-    if local_predicted_invalid or not local_result:
-        print("Routing specimen to Universal Tree & Plant Diagnostician...")
-        gemini_result = diagnose_with_gemini(
-            image_bytes,
-            leafImage.content_type,
-            language=lang,
-        )
-        if gemini_result:
-            return JSONResponse(content=gemini_result)
-
-    # Step 3: Return local model result if available
-    if local_result:
-        return JSONResponse(content=local_result)
-
-    # Step 4: Final fallback response
+    # Step 3: Final fallback response
     if lang == "bn":
         return JSONResponse(
             content={
