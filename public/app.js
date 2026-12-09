@@ -1,12 +1,15 @@
 let currentFile = null;
 let cameraStream = null;
+let pendingDiseaseRegions = [];
 
 // UI DOM Handles
+const langSelect = document.getElementById('langSelect');
 const dropzone = document.getElementById('dropzone');
 const fileInput = document.getElementById('fileInput');
 const dropzonePrompt = document.getElementById('dropzonePrompt');
 const previewArea = document.getElementById('previewArea');
 const leafPreview = document.getElementById('leafPreview');
+const diseaseOverlay = document.getElementById('diseaseOverlay');
 const scanLaser = document.getElementById('scanLaser');
 const btnClearImage = document.getElementById('btnClearImage');
 const btnDiagnose = document.getElementById('btnDiagnose');
@@ -34,34 +37,58 @@ const resOrganic = document.getElementById('resOrganic');
 const resPreventions = document.getElementById('resPreventions');
 const btnExport = document.getElementById('btnExport');
 
+function getSelectedLanguage() {
+  return langSelect && langSelect.value === 'bn' ? 'bn' : 'en';
+}
+
+leafPreview.addEventListener('load', () => {
+  renderDiseaseRegions(pendingDiseaseRegions);
+});
+
 // Sample Generators for Immediate Testing
 const sampleDrawers = {
   apple: (ctx) => {
-    ctx.fillStyle = "#166534"; ctx.fillRect(0, 0, 300, 300);
-    ctx.fillStyle = "#1c1917"; 
-    ctx.beginPath(); ctx.arc(120, 110, 32, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(190, 180, 24, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = "#ca8a04"; ctx.lineWidth = 4; ctx.stroke();
+    ctx.fillStyle = '#166534';
+    ctx.fillRect(0, 0, 300, 300);
+    ctx.fillStyle = '#1c1917';
+    ctx.beginPath();
+    ctx.arc(120, 110, 32, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(190, 180, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ca8a04';
+    ctx.lineWidth = 4;
+    ctx.stroke();
   },
   tomato: (ctx) => {
-    ctx.fillStyle = "#3f6212"; ctx.fillRect(0, 0, 300, 300);
-    ctx.fillStyle = "#451a03"; 
-    ctx.beginPath(); ctx.arc(130, 140, 40, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = "#eab308"; ctx.lineWidth = 5; ctx.stroke();
+    ctx.fillStyle = '#3f6212';
+    ctx.fillRect(0, 0, 300, 300);
+    ctx.fillStyle = '#451a03';
+    ctx.beginPath();
+    ctx.arc(130, 140, 40, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#eab308';
+    ctx.lineWidth = 5;
+    ctx.stroke();
   },
   corn: (ctx) => {
-    ctx.fillStyle = "#65a30d"; ctx.fillRect(0, 0, 300, 300);
-    ctx.fillStyle = "#c2410c";
+    ctx.fillStyle = '#65a30d';
+    ctx.fillRect(0, 0, 300, 300);
+    ctx.fillStyle = '#c2410c';
     for (let i = 0; i < 10; i++) {
-      ctx.beginPath(); 
-      ctx.arc(50 + i * 22, 60 + (i % 3) * 60, 7, 0, Math.PI * 2); 
+      ctx.beginPath();
+      ctx.arc(50 + i * 22, 60 + (i % 3) * 60, 7, 0, Math.PI * 2);
       ctx.fill();
     }
   },
   healthy: (ctx) => {
-    ctx.fillStyle = "#15803d"; ctx.fillRect(0, 0, 300, 300);
-    ctx.fillStyle = "#22c55e"; 
-    ctx.beginPath(); ctx.arc(150, 150, 95, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#15803d';
+    ctx.fillRect(0, 0, 300, 300);
+    ctx.fillStyle = '#22c55e';
+    ctx.beginPath();
+    ctx.arc(150, 150, 95, 0, Math.PI * 2);
+    ctx.fill();
   }
 };
 
@@ -89,6 +116,8 @@ btnClearImage.addEventListener('click', (e) => {
   currentFile = null;
   fileInput.value = '';
   previewArea.classList.add('hidden');
+  diseaseOverlay.replaceChildren();
+  pendingDiseaseRegions = [];
   dropzonePrompt.classList.remove('hidden');
   btnDiagnose.disabled = true;
   btnDiagnose.classList.remove('ready');
@@ -99,6 +128,8 @@ function loadImage(file) {
   const reader = new FileReader();
   reader.onload = (e) => {
     leafPreview.src = e.target.result;
+    diseaseOverlay.replaceChildren();
+    pendingDiseaseRegions = [];
     dropzonePrompt.classList.add('hidden');
     previewArea.classList.remove('hidden');
     btnDiagnose.disabled = false;
@@ -108,45 +139,57 @@ function loadImage(file) {
 }
 
 // Sample Card triggers
-document.querySelectorAll('.sample-btn').forEach(btn => {
+document.querySelectorAll('.sample-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     const type = btn.dataset.type;
+    const drawer = sampleDrawers[type];
+    if (!drawer) return;
     const canvas = document.createElement('canvas');
     canvas.width = 300;
     canvas.height = 300;
-    sampleDrawers[type](canvas.getContext('2d'));
-    canvas.toBlob(blob => {
+    drawer(canvas.getContext('2d'));
+    canvas.toBlob((blob) => {
+      if (!blob) return;
       const file = new File([blob], `${type}_specimen.png`, { type: 'image/png' });
       loadImage(file);
-    });
+    }, 'image/png');
   });
 });
 
 // Camera stream triggers
 btnCamera.addEventListener('click', async () => {
   try {
-    cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment' }
+    });
     cameraVideo.srcObject = cameraStream;
     cameraModal.classList.remove('hidden');
   } catch (err) {
-    alert("Camera permission denied or camera unavailable: " + err.message);
+    alert('Camera permission denied or camera unavailable: ' + err.message);
   }
 });
 
 btnCancelCamera.addEventListener('click', () => {
-  if (cameraStream) cameraStream.getTracks().forEach(t => t.stop());
+  if (cameraStream) {
+    cameraStream.getTracks().forEach((t) => t.stop());
+    cameraStream = null;
+  }
   cameraModal.classList.add('hidden');
 });
 
 btnTakeSnap.addEventListener('click', () => {
   const canvas = document.createElement('canvas');
-  canvas.width = cameraVideo.videoWidth;
-  canvas.height = cameraVideo.videoHeight;
-  canvas.getContext('2d').drawImage(cameraVideo, 0, 0);
-  canvas.toBlob(blob => {
+  canvas.width = cameraVideo.videoWidth || 640;
+  canvas.height = cameraVideo.videoHeight || 480;
+  canvas.getContext('2d').drawImage(cameraVideo, 0, 0, canvas.width, canvas.height);
+  canvas.toBlob((blob) => {
+    if (!blob) return;
     const file = new File([blob], 'camera_specimen.jpg', { type: 'image/jpeg' });
     loadImage(file);
-    if (cameraStream) cameraStream.getTracks().forEach(t => t.stop());
+    if (cameraStream) {
+      cameraStream.getTracks().forEach((t) => t.stop());
+      cameraStream = null;
+    }
     cameraModal.classList.add('hidden');
   }, 'image/jpeg');
 });
@@ -155,19 +198,23 @@ btnTakeSnap.addEventListener('click', () => {
 btnDiagnose.addEventListener('click', async () => {
   if (!currentFile) return;
 
+  const lang = getSelectedLanguage();
   scanLaser.classList.remove('hidden');
   btnDiagnose.disabled = true;
-  btnDiagnose.textContent = "Analyzing Leaf Pathology...";
+  btnDiagnose.textContent = lang === 'bn' ? 'পাতার রোগ বিশ্লেষণ হচ্ছে...' : 'Analyzing Leaf Pathology...';
 
   const fd = new FormData();
   fd.append('leafImage', currentFile);
+  fd.append('language', lang);
 
   try {
     const res = await fetch('/api/diagnose', { method: 'POST', body: fd });
-    if (!res.ok) throw new Error("Diagnosis server response failed.");
+    if (!res.ok) {
+      throw new Error(lang === 'bn' ? 'ডায়াগনসিস সার্ভার থেকে সঠিক সাড়া পাওয়া যায়নি।' : 'Diagnosis server response failed.');
+    }
 
     const data = await res.json();
-    renderDiagnosis(data);
+    renderDiagnosis(data, lang);
   } catch (err) {
     alert(err.message);
   } finally {
@@ -177,34 +224,99 @@ btnDiagnose.addEventListener('click', async () => {
   }
 });
 
-function renderDiagnosis(data) {
+function renderDiagnosis(data, lang = getSelectedLanguage()) {
   emptyState.classList.add('hidden');
   diagnosticContent.classList.remove('hidden');
 
-  resPlant.textContent = data.plantName || "Unknown Host";
-  resCondition.textContent = data.conditionName || "Pathological Specimen";
-  resPathogen.textContent = data.pathogenType || "None";
-  resConfidence.textContent = `${data.confidenceScore}%`;
-  resSeverity.textContent = data.severityRating || "None";
+  const isBn = lang === 'bn';
+  resPlant.textContent = data.plantName || (isBn ? 'অজানা উদ্ভিদ' : 'Unknown Host');
+  resCondition.textContent = data.conditionName || (isBn ? 'প্যাথলজিক্যাল নমুনা' : 'Pathological Specimen');
+  resPathogen.textContent = data.pathogenType || (isBn ? 'নেই' : 'None');
+  resConfidence.textContent = data.confidenceScore !== undefined ? `${data.confidenceScore}%` : '--';
+  resSeverity.textContent = data.severityRating || (isBn ? 'নেই' : 'None');
 
-  const isHealthy = (data.healthStatus || "").toLowerCase() === "healthy";
-  resStatusPill.textContent = isHealthy ? "Healthy" : "Infected";
-  resStatusPill.className = `status-pill ${isHealthy ? 'healthy' : 'infected'}`;
+  const rawStatus = (data.healthStatus || '').toLowerCase();
+  const isHealthy = rawStatus === 'healthy' || rawStatus === 'সুস্থ';
+  const isInconclusive = rawStatus === 'inconclusive' || rawStatus === 'অনিশ্চিত';
 
-  fillList(resSymptoms, data.symptoms);
-  fillList(resCauses, data.causes);
-  fillList(resTreatments, data.treatments);
-  fillList(resOrganic, data.organicRemedies);
-  fillList(resPreventions, data.preventions);
+  if (isHealthy) {
+    resStatusPill.textContent = isBn ? 'সুস্থ' : 'Healthy';
+    resStatusPill.className = 'status-pill healthy';
+  } else if (isInconclusive) {
+    resStatusPill.textContent = isBn ? 'অনিশ্চিত' : 'Inconclusive';
+    resStatusPill.className = 'status-pill';
+  } else {
+    resStatusPill.textContent = isBn ? 'সংক্রমিত' : 'Infected';
+    resStatusPill.className = 'status-pill infected';
+  }
+
+  pendingDiseaseRegions = isHealthy
+    ? []
+    : (data.diseaseRegions || data.disease_regions || data.regions || []);
+  renderDiseaseRegions(pendingDiseaseRegions);
+
+  fillList(resSymptoms, data.symptoms, isBn);
+  fillList(resCauses, data.causes, isBn);
+  fillList(resTreatments, data.treatments, isBn);
+  fillList(resOrganic, data.organicRemedies, isBn);
+  fillList(resPreventions, data.preventions, isBn);
 }
 
-function fillList(el, items) {
-  el.innerHTML = '';
-  if (!items || items.length === 0) {
-    el.innerHTML = '<li>None required or detected.</li>';
+function renderDiseaseRegions(regions) {
+  diseaseOverlay.replaceChildren();
+
+  const imageWidth = leafPreview.naturalWidth;
+  const imageHeight = leafPreview.naturalHeight;
+  if (!imageWidth || !imageHeight || !Array.isArray(regions)) return;
+
+  diseaseOverlay.setAttribute('viewBox', `0 0 ${imageWidth} ${imageHeight}`);
+  diseaseOverlay.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+
+  regions
+    .filter((region) => (
+      region &&
+      Number.isFinite(Number(region.x)) &&
+      Number.isFinite(Number(region.y)) &&
+      Number.isFinite(Number(region.width)) &&
+      Number.isFinite(Number(region.height))
+    ))
+    .forEach((region) => {
+      const x = Math.max(0, Math.min(1, Number(region.x))) * imageWidth;
+      const y = Math.max(0, Math.min(1, Number(region.y))) * imageHeight;
+      const width = Math.max(0, Math.min(1 - x / imageWidth, Number(region.width))) * imageWidth;
+      const height = Math.max(0, Math.min(1 - y / imageHeight, Number(region.height))) * imageHeight;
+
+      if (width < 2 || height < 2) return;
+
+      const box = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      box.setAttribute('x', x);
+      box.setAttribute('y', y);
+      box.setAttribute('width', width);
+      box.setAttribute('height', height);
+      box.setAttribute('rx', Math.min(width, height) * 0.18);
+      box.classList.add('disease-region');
+      diseaseOverlay.appendChild(box);
+
+      if (region.label) {
+        const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        label.setAttribute('x', x + 8);
+        label.setAttribute('y', Math.max(18, y - 6));
+        label.textContent = region.label;
+        label.classList.add('disease-region-label');
+        diseaseOverlay.appendChild(label);
+      }
+    });
+}
+
+function fillList(el, items, isBn = false) {
+  el.replaceChildren();
+  if (!Array.isArray(items) || items.length === 0) {
+    const li = document.createElement('li');
+    li.textContent = isBn ? 'কোনো কিছুর প্রয়োজন নেই বা শনাক্ত হয়নি।' : 'None required or detected.';
+    el.appendChild(li);
     return;
   }
-  items.forEach(text => {
+  items.forEach((text) => {
     const li = document.createElement('li');
     li.textContent = text;
     el.appendChild(li);
