@@ -336,21 +336,23 @@ async function convertExistingReportLanguage(targetLang, autoSpeakAfter = false)
       })
     });
 
-    if (res.ok) {
-      const translated = await res.json();
-      lastDiagnosisData = translated;
-      lastDiagnosisLang = targetLang;
-      renderDiagnosis(translated, targetLang);
-      setVoiceStatus(strings.translatedDone);
-      if (autoSpeakAfter) {
-        speakReport(targetLang);
-      }
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+
+    const translated = await res.json();
+    lastDiagnosisData = translated;
+    lastDiagnosisLang = targetLang;
+    renderDiagnosis(translated, targetLang);
+    setVoiceStatus(strings.translatedDone);
+    if (autoSpeakAfter) {
+      speakReport(targetLang);
     }
   } catch (err) {
     console.error('Report translation error:', err);
+    setVoiceStatus(`Translation error: ${err.message}`);
   }
 }
-
 langSelect.addEventListener('change', () => {
   const newLang = getSelectedLanguage();
   updateReadButtonLabel(false);
