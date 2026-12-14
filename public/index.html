@@ -1,54 +1,101 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="UTF-8" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HarvestIQ | AI Plant Pathology</title>
-  <link rel="stylesheet" href="styles.css">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <!-- Google Fonts: Inter + Noto Sans Bengali + Noto Sans Devanagari -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Bengali:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <!-- FontAwesome Icons (matching HarvestIQ Home) -->
+  <link
+    rel="stylesheet"
+    href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"
+  />
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
 
-  <!-- Top Navigation Header -->
-  <header class="navbar">
-    <div class="nav-container">
-      <div class="brand">
-        <div class="brand-badge-icon">🌿</div>
-        <div class="brand-text">
-          <div class="brand-title">
-            <span>HarvestIQ</span>
-            <span class="ai-pill">AI VISION</span>
-          </div>
-          <span class="brand-sub">Instant Plant Pathology &amp; Treatment Recommendations</span>
+  <!-- ==================== COMMON FLOATING COMPACT NAVBAR ==================== -->
+  <header class="header">
+    <div class="header-container">
+      <!-- Logo linking to HarvestIQ Home -->
+      <a href="https://smartfarmingwithcodoliox16.netlify.app/#home" class="logo">
+        <div class="logo-badge-fallback">
+          <i class="fas fa-leaf"></i>
         </div>
-      </div>
-      <div class="nav-actions">
-        <select id="langSelect" class="lang-select" aria-label="Report and Voice Language">
-          <option value="en">English</option>
-          <option value="hi">हिन्दी (Hindi)</option>
-          <option value="bn">বাংলা (Bengali)</option>
-        </select>
-        <button type="button" class="btn btn-camera" id="btnVoiceToggle" title="Voice Assistant (EN / HI / BN)">
-          <span class="btn-icon">🎙️</span> <span id="voiceBtnLabel">Voice Assistant</span>
+        <div class="logo-text">
+          <h1>HarvestIQ</h1>
+          <p data-ui="logoSub">AI POWERED</p>
+        </div>
+      </a>
+
+      <!-- Common Navigation Links matching Home Portal -->
+      <nav class="nav-links" aria-label="Primary Navigation">
+        <a href="https://smartfarmingwithcodoliox16.netlify.app/#home" class="nav-link">
+          <i class="fas fa-house"></i> <span data-ui="navHome">Home</span>
+        </a>
+        <a href="https://smartfarmingwithcodoliox16.netlify.app/#features" class="nav-link">
+          <i class="fas fa-layer-group"></i> <span data-ui="navFeatures">Features</span>
+        </a>
+        <a href="#workspace" class="nav-link active-nav">
+          <i class="fas fa-microscope"></i> <span data-ui="navDiseaseAI">Disease AI</span>
+        </a>
+        <a href="https://smartfarmingwithcodoliox16.netlify.app/#insights" class="nav-link">
+          <i class="fas fa-chart-line"></i> <span data-ui="navInsights">Insights</span>
+        </a>
+        <a href="https://smartfarmingwithcodoliox16.netlify.app/#mentor" class="nav-link">
+          <i class="fas fa-chalkboard-user"></i> <span data-ui="navGuide">Guide</span>
+        </a>
+        <a href="https://smartfarmingwithcodoliox16.netlify.app/#developers" class="nav-link">
+          <i class="fas fa-users"></i> <span data-ui="navTeam">Team</span>
+        </a>
+        <a href="https://smartfarmingwithcodoliox16.netlify.app/#farming-guides" class="nav-link">
+          <i class="fas fa-book-open"></i> <span data-ui="navGuides">Guides</span>
+        </a>
+      </nav>
+
+      <!-- Right Side Language Switcher, Live Status & Voice Trigger -->
+      <div class="nav-right-actions">
+        <div class="lang-toggle-pill" role="group" aria-label="Language Switcher">
+          <button type="button" class="lang-pill-btn active" data-lang="en">EN</button>
+          <button type="button" class="lang-pill-btn" data-lang="hi">हिन्दी</button>
+          <button type="button" class="lang-pill-btn" data-lang="bn">বাংলা</button>
+        </div>
+
+        <div class="system-status-pill">
+          <span class="status-dot"></span> <span data-ui="statusLive">Diagnostic Ready</span>
+        </div>
+
+        <button type="button" class="btn-voice-nav" id="navVoiceBtn" title="Activate Voice Assistant">
+          <i class="fas fa-microphone"></i> <span data-ui="navVoice">Voice</span>
         </button>
-        <div class="system-status">
-          <span class="status-dot"></span>
-          Diagnostic Ready
-        </div>
+
+        <a href="https://smartfarmingwithcodoliox16.netlify.app/#features" class="btn-nav-action">
+          <i class="fas fa-arrow-left"></i> <span data-ui="navPortal">Portal</span>
+        </a>
       </div>
     </div>
   </header>
 
-  <!-- Hero Headings -->
-  <div class="hero">
-    <h1>Identify Plant Diseases in <span class="highlight">Seconds</span></h1>
-    <p>Upload or take a photo of an affected plant leaf. Our vision AI detects fungi, bacteria, viruses, nutrient deficiencies, and provides actionable remedies.</p>
-    <p id="voiceStatusBar" class="voice-status hidden" aria-live="polite"></p>
-  </div>
+  <!-- ==================== HERO HEADINGS ==================== -->
+  <section class="hero" id="workspace">
+    <div class="hero-breadcrumb">
+      <a href="https://smartfarmingwithcodoliox16.netlify.app/"><i class="fas fa-house"></i> HarvestIQ Home</a>
+      <span>/</span>
+      <span><i class="fas fa-microscope"></i> AI Leaf Pathology</span>
+    </div>
+    <h1 data-ui-html="heroTitle">Identify Plant Diseases in <span class="highlight">Seconds</span></h1>
+    <p data-ui="heroDesc">Upload or take a photo of an affected plant leaf. Our vision AI detects fungi, bacteria, viruses, nutrient deficiencies, and provides actionable remedies.</p>
+  </section>
 
-  <!-- Workspace Container -->
+  <!-- ==================== WORKSPACE CONTAINER ==================== -->
   <main class="main-layout">
 
     <!-- LEFT PANEL: Image Upload & Controls -->
@@ -57,29 +104,25 @@
       <!-- Upload Card -->
       <div class="card upload-card">
         <div class="card-header">
-          <span class="card-title"><span class="icon">📷</span> Leaf Photo</span>
+          <span class="card-title"><i class="fas fa-camera text-green"></i> <span data-ui="cardLeafPhoto">Leaf Photo</span></span>
           <span class="card-meta">JPEG, PNG, WEBP</span>
         </div>
 
-        <input type="file" id="fileInput" accept="image/*" hidden>
+        <input type="file" id="fileInput" accept="image/*" hidden />
 
         <!-- Dropzone Area -->
         <div class="dropzone" id="dropzone">
           <div class="drop-inner" id="dropzonePrompt">
             <div class="upload-icon-circle">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#16a34a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="17 8 12 3 7 8"></polyline>
-                <line x1="12" y1="3" x2="12" y2="15"></line>
-              </svg>
+              <i class="fas fa-cloud-arrow-up"></i>
             </div>
-            <div class="drop-title">Click to upload or drag leaf image here</div>
-            <div class="drop-sub">Snap a clear, well-lit close up of the affected or healthy leaf surface.</div>
+            <div class="drop-title" data-ui="dropTitle">Click to upload or drag leaf image here</div>
+            <div class="drop-sub" data-ui="dropSub">Snap a clear, well-lit close up of the affected or healthy leaf surface.</div>
           </div>
 
           <div class="preview-area hidden" id="previewArea">
             <div class="scan-laser hidden" id="scanLaser"></div>
-            <img id="leafPreview" alt="Leaf Specimen">
+            <img id="leafPreview" alt="Leaf Specimen" />
             <svg id="diseaseOverlay" class="disease-overlay" aria-label="Detected disease regions"></svg>
             <button type="button" class="btn-clear" id="btnClearImage" title="Remove photo">✕</button>
           </div>
@@ -88,10 +131,10 @@
         <!-- Action Buttons -->
         <div class="action-grid">
           <button type="button" class="btn btn-camera" id="btnCamera">
-            <span class="btn-icon">📷</span> Use Camera
+            <i class="fas fa-camera"></i> <span data-ui="btnUseCamera">Use Camera</span>
           </button>
           <button type="button" class="btn btn-diagnose" id="btnDiagnose" disabled>
-            <span class="btn-icon">🪄</span> Diagnose Leaf
+            <i class="fas fa-wand-magic-sparkles"></i> <span id="btnDiagnoseLabel">Diagnose Leaf</span>
           </button>
         </div>
       </div>
@@ -99,8 +142,8 @@
       <!-- Sample Test Cases -->
       <div class="card sample-card">
         <div class="sample-header">
-          <span>NEED A TEST SAMPLE?</span>
-          <span class="click-hint">Click to load</span>
+          <span data-ui="sampleHeader">NEED A TEST SAMPLE?</span>
+          <span class="click-hint" data-ui="clickHint">Click to load</span>
         </div>
         <div class="sample-grid">
           <button type="button" class="sample-btn" data-type="apple">
@@ -137,6 +180,28 @@
         </div>
       </div>
 
+      <!-- Related HarvestIQ Ecosystem Modules -->
+      <div class="card ecosystem-card">
+        <div class="sample-header">
+          <span>CONNECTED HARVESTIQ MODULES</span>
+          <a href="https://smartfarmingwithcodoliox16.netlify.app/#features" class="click-hint-link">All Tools →</a>
+        </div>
+        <div class="eco-links">
+          <a href="https://musical-gelato-47960b.netlify.app/" target="_blank" rel="noopener" class="eco-pill">
+            <i class="fas fa-seedling"></i> Crop Recommendation
+          </a>
+          <a href="https://adorable-sunflower-8d6f45.netlify.app/" target="_blank" rel="noopener" class="eco-pill">
+            <i class="fas fa-flask"></i> Fertilizer AI
+          </a>
+          <a href="https://custom-chatgpt-with-rag.onrender.com/" target="_blank" rel="noopener" class="eco-pill">
+            <i class="fas fa-robot"></i> AI Farming Chat
+          </a>
+          <a href="https://smartfarmingwithcodoliox16.netlify.app/guide/disease.html" target="_blank" rel="noopener" class="eco-pill">
+            <i class="fas fa-book-medical"></i> Disease Guide
+          </a>
+        </div>
+      </div>
+
       <!-- Diagnostic Tips -->
       <div class="tips-box">
         <div class="tips-title">💡 Tips for 99% Diagnostic Accuracy:</div>
@@ -156,17 +221,10 @@
         <!-- Placeholder State -->
         <div class="empty-state" id="emptyState">
           <div class="microscope-icon">
-            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M6 18h8"></path>
-              <path d="M3 22h18"></path>
-              <path d="M14 22a7 7 0 1 0-14 0"></path>
-              <path d="M9 14h2"></path>
-              <path d="M9 12a2 2 0 0 1-2-2V6h6v4a2 2 0 0 1-2 2Z"></path>
-              <path d="M12 6V3a1 1 0 0 0-1-1H9a1 1 0 0 0-1 1v3"></path>
-            </svg>
+            <i class="fas fa-microscope"></i>
           </div>
-          <h3>Awaiting Leaf Specimen</h3>
-          <p>Select a sample above or upload your own leaf image, then click <strong>Diagnose Leaf</strong> to run deep pathology analysis.</p>
+          <h3 data-ui="awaitingTitle">Awaiting Leaf Specimen</h3>
+          <p data-ui-html="awaitingDesc">Select a sample above or upload your own leaf image, then click <strong>Diagnose Leaf</strong> to run deep pathology analysis.</p>
 
           <div class="pill-tags">
             <span class="tag">✓ Fungal &amp; Bacterial</span>
@@ -188,49 +246,51 @@
 
           <div class="metrics-row">
             <div class="metric-item">
-              <span>Pathogen Class</span>
+              <span data-ui="lblPathogen">Pathogen Class</span>
               <strong id="resPathogen">Fungal</strong>
             </div>
             <div class="metric-item">
-              <span>Confidence</span>
+              <span data-ui="lblConfidence">Confidence</span>
               <strong id="resConfidence">96.4%</strong>
             </div>
             <div class="metric-item">
-              <span>Severity</span>
+              <span data-ui="lblSeverity">Severity</span>
               <strong id="resSeverity">Severe</strong>
             </div>
           </div>
 
           <div class="detail-section">
-            <h4>Observed Symptoms</h4>
+            <h4 data-ui="secSymptoms">Observed Symptoms</h4>
             <ul id="resSymptoms"></ul>
           </div>
 
           <div class="detail-section">
-            <h4>Etiology &amp; Causes</h4>
+            <h4 data-ui="secCauses">Etiology &amp; Causes</h4>
             <ul id="resCauses"></ul>
           </div>
 
           <div class="detail-section highlight-box">
-            <h4>Immediate Chemical / Field Treatments</h4>
+            <h4 data-ui="secTreatments">Immediate Chemical / Field Treatments</h4>
             <ul id="resTreatments"></ul>
           </div>
 
           <div class="detail-section">
-            <h4>Eco-Friendly &amp; Organic Remedies</h4>
+            <h4 data-ui="secOrganic">Eco-Friendly &amp; Organic Remedies</h4>
             <ul id="resOrganic"></ul>
           </div>
 
           <div class="detail-section">
-            <h4>Long-Term Prevention Plan</h4>
+            <h4 data-ui="secPreventions">Long-Term Prevention Plan</h4>
             <ul id="resPreventions"></ul>
           </div>
 
           <div class="report-actions">
-            <button type="button" class="btn btn-camera" id="btnReadReport">
-              <span class="btn-icon">🔊</span> <span id="readBtnLabel">Read Report Aloud</span>
+            <button type="button" class="btn btn-read" id="btnReadReport">
+              <i class="fas fa-volume-high"></i> <span id="readBtnLabel">Read Report Aloud</span>
             </button>
-            <button type="button" class="btn-export" id="btnExport">Print / Save PDF Report</button>
+            <button type="button" class="btn-export" id="btnExport">
+              <i class="fas fa-file-pdf"></i> <span data-ui="btnPdf">Print / Save PDF Report</span>
+            </button>
           </div>
 
         </div>
@@ -240,16 +300,94 @@
 
   </main>
 
+  <!-- ==================== COMMON FOOTER ==================== -->
+  <footer class="footer">
+    <div class="footer-container">
+      <a href="https://smartfarmingwithcodoliox16.netlify.app/#home" class="logo">
+        <div class="logo-badge-fallback"><i class="fas fa-leaf"></i></div>
+        <div class="logo-text">
+          <h1>HarvestIQ</h1>
+          <p>AI Powered Solutions for Smarter Farming</p>
+        </div>
+      </a>
+      <nav class="footer-nav">
+        <a href="https://smartfarmingwithcodoliox16.netlify.app/#home"><i class="fas fa-house"></i> Home</a>
+        <a href="https://smartfarmingwithcodoliox16.netlify.app/#features"><i class="fas fa-layer-group"></i> Features</a>
+        <a href="https://smartfarmingwithcodoliox16.netlify.app/#insights"><i class="fas fa-chart-line"></i> Insights</a>
+        <a href="https://smartfarmingwithcodoliox16.netlify.app/#mentor"><i class="fas fa-chalkboard-user"></i> Project Guide</a>
+        <a href="https://smartfarmingwithcodoliox16.netlify.app/#developers"><i class="fas fa-users"></i> Developers</a>
+      </nav>
+    </div>
+  </footer>
+
   <!-- Live Camera Modal -->
   <div class="modal hidden" id="cameraModal">
     <div class="modal-box">
-      <h3>Capture Live Leaf Image</h3>
+      <h3><i class="fas fa-camera"></i> Capture Live Leaf Image</h3>
       <video id="cameraVideo" autoplay playsinline></video>
       <div class="modal-btns">
-        <button type="button" class="btn btn-camera" id="btnTakeSnap">Snap Photo</button>
-        <button type="button" class="btn" id="btnCancelCamera">Cancel</button>
+        <button type="button" class="btn btn-diagnose ready" id="btnTakeSnap">Snap Photo</button>
+        <button type="button" class="btn btn-camera" id="btnCancelCamera">Cancel</button>
       </div>
     </div>
+  </div>
+
+  <!-- ==================== MATCHING FLOATING VOICE ASSISTANT WIDGET ==================== -->
+  <div class="voice-fab-wrapper" id="voiceAssistantWrapper">
+    <div class="voice-panel" id="voicePanel" aria-hidden="true">
+      <div class="voice-panel-top">
+        <div class="voice-agent-id">
+          <div class="voice-orb" id="voiceOrb">
+            <i class="fas fa-microphone-lines"></i>
+          </div>
+          <div class="voice-agent-meta">
+            <h4 data-ui="vaTitle">HarvestIQ Voice Guide</h4>
+            <span data-ui="vaSubtitle">English, हिन्दी &amp; বাংলা Pathology Assistant</span>
+          </div>
+        </div>
+
+        <div class="voice-top-controls">
+          <button type="button" class="voice-lang-mini" id="vaLangCycleBtn" title="Switch Language">
+            EN / हिं / বাং
+          </button>
+          <button type="button" class="voice-close-btn" id="voicePanelClose" aria-label="Close voice assistant">
+            <i class="fas fa-xmark"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="voice-panel-body">
+        <div class="voice-wave-bar" id="voiceWaveBar" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
+
+        <div class="voice-status-box" id="voiceStatusText">
+          Tap the mic and say e.g. "Open camera", "Upload from gallery", "Diagnose leaf", "Read report", or "বাংলায় অনুবাদ করুন".
+        </div>
+
+        <form class="voice-input-row" id="voiceCommandForm">
+          <input
+            type="text"
+            class="voice-text-input"
+            id="voiceCommandInput"
+            placeholder="Say or type command..."
+            autocomplete="off"
+          />
+          <button type="button" class="voice-mic-inline" id="voiceInlineMicBtn" title="Listen">
+            <i class="fas fa-microphone"></i>
+          </button>
+          <button type="submit" class="voice-send-btn" data-ui="vaRunBtn">Run</button>
+        </form>
+
+        <div class="voice-chips-label" data-ui="vaQuickLabel">Quick Voice Commands</div>
+        <div class="voice-chips" id="voiceChipsContainer"></div>
+      </div>
+    </div>
+
+    <button type="button" class="voice-fab-btn" id="voiceFabBtn" aria-label="Toggle Voice Assistant">
+      <i class="fas fa-microphone" id="voiceFabIcon"></i>
+      <span id="voiceFabLabel">Voice Assistant</span>
+    </button>
   </div>
 
   <script src="app.js"></script>
