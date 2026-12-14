@@ -59,17 +59,22 @@ body {
   flex-shrink: 0;
 }
 
-.logo-badge-fallback {
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #16a34a, #22c55e);
-  color: #ffffff;
-  display: flex;
+.logo-badge-box {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.05rem;
-  box-shadow: 0 4px 10px rgba(22, 163, 74, 0.25);
+  padding: 4px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.brand-logo-img {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  display: block;
 }
 
 .logo-text h1 {
@@ -1090,6 +1095,17 @@ body {
 
 .voice-text-input:focus {
   border-color: #16a34a;
+}
+.brand-logo-img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  display: block;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
 }
 
 .voice-mic-inline {
