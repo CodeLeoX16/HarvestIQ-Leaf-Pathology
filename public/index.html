@@ -25,10 +25,14 @@
         </div>
       </div>
       <div class="nav-actions">
-        <select id="langSelect" class="lang-select" aria-label="Report Language">
+        <select id="langSelect" class="lang-select" aria-label="Report and Voice Language">
           <option value="en">English</option>
+          <option value="hi">हिन्दी (Hindi)</option>
           <option value="bn">বাংলা (Bengali)</option>
         </select>
+        <button type="button" class="btn btn-camera" id="btnVoiceToggle" title="Voice Assistant (EN / HI / BN)">
+          <span class="btn-icon">🎙️</span> <span id="voiceBtnLabel">Voice Assistant</span>
+        </button>
         <div class="system-status">
           <span class="status-dot"></span>
           Diagnostic Ready
@@ -41,6 +45,7 @@
   <div class="hero">
     <h1>Identify Plant Diseases in <span class="highlight">Seconds</span></h1>
     <p>Upload or take a photo of an affected plant leaf. Our vision AI detects fungi, bacteria, viruses, nutrient deficiencies, and provides actionable remedies.</p>
+    <p id="voiceStatusBar" class="voice-status hidden" aria-live="polite"></p>
   </div>
 
   <!-- Workspace Container -->
@@ -221,7 +226,12 @@
             <ul id="resPreventions"></ul>
           </div>
 
-          <button type="button" class="btn-export" id="btnExport">Print / Save Clinical Notes</button>
+          <div class="report-actions">
+            <button type="button" class="btn btn-camera" id="btnReadReport">
+              <span class="btn-icon">🔊</span> <span id="readBtnLabel">Read Report Aloud</span>
+            </button>
+            <button type="button" class="btn-export" id="btnExport">Print / Save PDF Report</button>
+          </div>
 
         </div>
 
