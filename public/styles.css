@@ -143,6 +143,18 @@ body {
   line-height: 1.5;
 }
 
+.voice-status {
+  margin-top: 12px;
+  display: inline-block;
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
 .main-layout {
   max-width: 1350px;
   margin: 0 auto 3rem;
@@ -580,6 +592,8 @@ body {
   border-radius: 999px;
   text-transform: uppercase;
   flex-shrink: 0;
+  background: #f1f5f9;
+  color: #475569;
 }
 
 .status-pill.infected {
@@ -645,8 +659,14 @@ body {
   border-radius: 8px;
 }
 
-.btn-export {
+.report-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
   margin-top: 1rem;
+}
+
+.btn-export {
   padding: 10px 14px;
   background: #f1f5f9;
   color: var(--text-main);
@@ -655,7 +675,6 @@ body {
   font-weight: 600;
   font-size: 0.85rem;
   cursor: pointer;
-  align-self: flex-start;
 }
 
 .btn-export:hover {
@@ -701,8 +720,10 @@ body {
   .navbar,
   .hero,
   .left-panel,
+  .report-actions,
   .btn-export,
-  .modal {
+  .modal,
+  .voice-status {
     display: none !important;
   }
 
