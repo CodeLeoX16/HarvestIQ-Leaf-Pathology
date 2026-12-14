@@ -1,9 +1,14 @@
 let currentFile = null;
 let cameraStream = null;
 let pendingDiseaseRegions = [];
+let lastDiagnosisData = null;
+let lastDiagnosisLang = null;
 
 // UI DOM Handles
 const langSelect = document.getElementById('langSelect');
+const btnVoiceToggle = document.getElementById('btnVoiceToggle');
+const voiceBtnLabel = document.getElementById('voiceBtnLabel');
+const voiceStatusBar = document.getElementById('voiceStatusBar');
 const dropzone = document.getElementById('dropzone');
 const fileInput = document.getElementById('fileInput');
 const dropzonePrompt = document.getElementById('dropzonePrompt');
@@ -35,10 +40,90 @@ const resCauses = document.getElementById('resCauses');
 const resTreatments = document.getElementById('resTreatments');
 const resOrganic = document.getElementById('resOrganic');
 const resPreventions = document.getElementById('resPreventions');
+const btnReadReport = document.getElementById('btnReadReport');
+const readBtnLabel = document.getElementById('readBtnLabel');
 const btnExport = document.getElementById('btnExport');
 
+const UI_STRINGS = {
+  en: {
+    analyzing: 'Analyzing Leaf Pathology...',
+    translating: 'Converting report language without re-analysis...',
+    translatedDone: 'Report converted to English.',
+    unknownPlant: 'Unknown Host',
+    unknownCondition: 'Pathological Specimen',
+    none: 'None',
+    healthy: 'Healthy',
+    infected: 'Infected',
+    inconclusive: 'Inconclusive',
+    emptyItem: 'None required or detected.',
+    voiceListening: 'Listening (EN / HI / BN)... Say "open camera", "gallery", "diagnose", "read report", or "PDF".',
+    voiceStopped: 'Voice assistant paused.',
+    voiceUnsupported: 'Speech recognition is not supported in this browser.',
+    nothingToRead: 'Please run a leaf diagnosis first before reading the report.',
+    readBtn: 'Read Report Aloud',
+    stopReadBtn: 'Stop Reading'
+  },
+  hi: {
+    analyzing: 'पत्ती की बीमारी का विश्लेषण हो रहा है...',
+    translating: 'बिना दोबारा जांच के रिपोर्ट की भाषा बदली जा रही है...',
+    translatedDone: 'रिपोर्ट हिन्दी में बदल दी गई है।',
+    unknownPlant: 'अज्ञात पौधा',
+    unknownCondition: 'पैथोलॉजिकल नमूना',
+    none: 'कोई नहीं',
+    healthy: 'स्वस्थ',
+    infected: 'संक्रमित',
+    inconclusive: 'अनिश्चित',
+    emptyItem: 'कोई आवश्यकता नहीं या कुछ नहीं मिला।',
+    voiceListening: 'सुन रहा है (अंग्रेज़ी / हिन्दी / बांग्ला)... बोलें: "कैमरा खोलो", "गैलरी", "जांच करो", "रिपोर्ट पढ़ो", या "पीडीएफ"।',
+    voiceStopped: 'वॉइस असिस्टेंट बंद किया गया।',
+    voiceUnsupported: 'इस ब्राउज़र में स्पीच रिकग्निशन समर्थित नहीं है।',
+    nothingToRead: 'रिपोर्ट सुनने के लिए पहले पत्ती की जांच करें।',
+    readBtn: 'रिपोर्ट पढ़कर सुनाएं',
+    stopReadBtn: 'पढ़ना रोकें'
+  },
+  bn: {
+    analyzing: 'পাতার রোগ বিশ্লেষণ হচ্ছে...',
+    translating: 'পুনরায় পরীক্ষা ছাড়াই রিপোর্টের ভাষা পরিবর্তন করা হচ্ছে...',
+    translatedDone: 'রিপোর্টটি বাংলায় রূপান্তরিত হয়েছে।',
+    unknownPlant: 'অজানা উদ্ভিদ',
+    unknownCondition: 'প্যাথলজিক্যাল নমুনা',
+    none: 'নেই',
+    healthy: 'সুস্থ',
+    infected: 'সংক্রমিত',
+    inconclusive: 'অনিশ্চিত',
+    emptyItem: 'কোনো কিছুর প্রয়োজন নেই বা শনাক্ত হয়নি।',
+    voiceListening: 'শুনছে (ইংরেজি / হিন্দি / বাংলা)... বলুন: "ক্যামেরা খোলো", "গ্যালারি", "রোগ দেখো", "রিপোর্ট পড়ো", বা "পিডিএফ"।',
+    voiceStopped: 'ভয়েস অ্যাসিস্ট্যান্ট বন্ধ করা হয়েছে।',
+    voiceUnsupported: 'এই ব্রাউজারে ভয়েস রিকগনিশন সমর্থিত নয়।',
+    nothingToRead: 'রিপোর্ট শোনার আগে প্রথমে পাতা পরীক্ষা করুন।',
+    readBtn: 'রিপোর্ট পড়ে শোনান',
+    stopReadBtn: 'পড়া বন্ধ করুন'
+  }
+};
+
+const SPEECH_LOCALE = {
+  en: 'en-IN',
+  hi: 'hi-IN',
+  bn: 'bn-IN'
+};
+
 function getSelectedLanguage() {
-  return langSelect && langSelect.value === 'bn' ? 'bn' : 'en';
+  const val = langSelect ? langSelect.value : 'en';
+  if (val === 'hi' || val === 'bn') return val;
+  return 'en';
+}
+
+function updateReadButtonLabel(isSpeaking = false) {
+  const strings = UI_STRINGS[getSelectedLanguage()] || UI_STRINGS.en;
+  if (readBtnLabel) {
+    readBtnLabel.textContent = isSpeaking ? strings.stopReadBtn : strings.readBtn;
+  }
+}
+
+function setVoiceStatus(msg) {
+  if (!voiceStatusBar) return;
+  voiceStatusBar.textContent = msg;
+  voiceStatusBar.classList.remove('hidden');
 }
 
 leafPreview.addEventListener('load', () => {
@@ -156,8 +241,8 @@ document.querySelectorAll('.sample-btn').forEach((btn) => {
   });
 });
 
-// Camera stream triggers
-btnCamera.addEventListener('click', async () => {
+// Camera stream helpers
+async function openCameraModal() {
   try {
     cameraStream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'environment' }
@@ -167,17 +252,18 @@ btnCamera.addEventListener('click', async () => {
   } catch (err) {
     alert('Camera permission denied or camera unavailable: ' + err.message);
   }
-});
+}
 
-btnCancelCamera.addEventListener('click', () => {
+function closeCameraModal() {
   if (cameraStream) {
     cameraStream.getTracks().forEach((t) => t.stop());
     cameraStream = null;
   }
   cameraModal.classList.add('hidden');
-});
+}
 
-btnTakeSnap.addEventListener('click', () => {
+function captureCameraPhoto() {
+  if (cameraModal.classList.contains('hidden')) return;
   const canvas = document.createElement('canvas');
   canvas.width = cameraVideo.videoWidth || 640;
   canvas.height = cameraVideo.videoHeight || 480;
@@ -186,22 +272,23 @@ btnTakeSnap.addEventListener('click', () => {
     if (!blob) return;
     const file = new File([blob], 'camera_specimen.jpg', { type: 'image/jpeg' });
     loadImage(file);
-    if (cameraStream) {
-      cameraStream.getTracks().forEach((t) => t.stop());
-      cameraStream = null;
-    }
-    cameraModal.classList.add('hidden');
+    closeCameraModal();
   }, 'image/jpeg');
-});
+}
 
-// Run Diagnosis
-btnDiagnose.addEventListener('click', async () => {
+btnCamera.addEventListener('click', openCameraModal);
+btnCancelCamera.addEventListener('click', closeCameraModal);
+btnTakeSnap.addEventListener('click', captureCameraPhoto);
+
+// Run Diagnosis (first time or when analyzing a new image)
+async function runDiagnosis() {
   if (!currentFile) return;
 
   const lang = getSelectedLanguage();
+  const strings = UI_STRINGS[lang] || UI_STRINGS.en;
   scanLaser.classList.remove('hidden');
   btnDiagnose.disabled = true;
-  btnDiagnose.textContent = lang === 'bn' ? 'পাতার রোগ বিশ্লেষণ হচ্ছে...' : 'Analyzing Leaf Pathology...';
+  btnDiagnose.textContent = strings.analyzing;
 
   const fd = new FormData();
   fd.append('leafImage', currentFile);
@@ -210,10 +297,12 @@ btnDiagnose.addEventListener('click', async () => {
   try {
     const res = await fetch('/api/diagnose', { method: 'POST', body: fd });
     if (!res.ok) {
-      throw new Error(lang === 'bn' ? 'ডায়াগনসিস সার্ভার থেকে সঠিক সাড়া পাওয়া যায়নি।' : 'Diagnosis server response failed.');
+      throw new Error('Diagnosis server response failed.');
     }
 
     const data = await res.json();
+    lastDiagnosisData = data;
+    lastDiagnosisLang = lang;
     renderDiagnosis(data, lang);
   } catch (err) {
     alert(err.message);
@@ -222,44 +311,97 @@ btnDiagnose.addEventListener('click', async () => {
     btnDiagnose.disabled = false;
     btnDiagnose.innerHTML = '<span class="btn-icon">🪄</span> Diagnose Leaf';
   }
+}
+
+btnDiagnose.addEventListener('click', runDiagnosis);
+
+// Convert an already-generated report to another language WITHOUT re-analyzing the image
+async function convertExistingReportLanguage(targetLang, autoSpeakAfter = false) {
+  if (!lastDiagnosisData || diagnosticContent.classList.contains('hidden')) return;
+  if (targetLang === lastDiagnosisLang) {
+    if (autoSpeakAfter) speakReport(targetLang);
+    return;
+  }
+
+  const strings = UI_STRINGS[targetLang] || UI_STRINGS.en;
+  setVoiceStatus(strings.translating);
+
+  try {
+    const res = await fetch('/api/translate-report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        report: lastDiagnosisData,
+        target_language: targetLang
+      })
+    });
+
+    if (res.ok) {
+      const translated = await res.json();
+      lastDiagnosisData = translated;
+      lastDiagnosisLang = targetLang;
+      renderDiagnosis(translated, targetLang);
+      setVoiceStatus(strings.translatedDone);
+      if (autoSpeakAfter) {
+        speakReport(targetLang);
+      }
+    }
+  } catch (err) {
+    console.error('Report translation error:', err);
+  }
+}
+
+langSelect.addEventListener('change', () => {
+  const newLang = getSelectedLanguage();
+  updateReadButtonLabel(false);
+  if (recognition) {
+    recognition.lang = SPEECH_LOCALE[newLang] || 'en-IN';
+  }
+  if (lastDiagnosisData && !diagnosticContent.classList.contains('hidden')) {
+    convertExistingReportLanguage(newLang, false);
+  }
 });
 
 function renderDiagnosis(data, lang = getSelectedLanguage()) {
   emptyState.classList.add('hidden');
   diagnosticContent.classList.remove('hidden');
 
-  const isBn = lang === 'bn';
-  resPlant.textContent = data.plantName || (isBn ? 'অজানা উদ্ভিদ' : 'Unknown Host');
-  resCondition.textContent = data.conditionName || (isBn ? 'প্যাথলজিক্যাল নমুনা' : 'Pathological Specimen');
-  resPathogen.textContent = data.pathogenType || (isBn ? 'নেই' : 'None');
+  const strings = UI_STRINGS[lang] || UI_STRINGS.en;
+  updateReadButtonLabel(false);
+
+  resPlant.textContent = data.plantName || strings.unknownPlant;
+  resCondition.textContent = data.conditionName || strings.unknownCondition;
+  resPathogen.textContent = data.pathogenType || strings.none;
   resConfidence.textContent = data.confidenceScore !== undefined ? `${data.confidenceScore}%` : '--';
-  resSeverity.textContent = data.severityRating || (isBn ? 'নেই' : 'None');
+  resSeverity.textContent = data.severityRating || strings.none;
 
   const rawStatus = (data.healthStatus || '').toLowerCase();
-  const isHealthy = rawStatus === 'healthy' || rawStatus === 'সুস্থ';
-  const isInconclusive = rawStatus === 'inconclusive' || rawStatus === 'অনিশ্চিত';
+  const isHealthy = rawStatus === 'healthy' || rawStatus === 'সুস্থ' || rawStatus === 'स्वस्थ';
+  const isInconclusive =
+    rawStatus === 'inconclusive' || rawStatus === 'অনিশ্চিত' || rawStatus === 'अनिश्चित';
 
   if (isHealthy) {
-    resStatusPill.textContent = isBn ? 'সুস্থ' : 'Healthy';
+    resStatusPill.textContent = strings.healthy;
     resStatusPill.className = 'status-pill healthy';
   } else if (isInconclusive) {
-    resStatusPill.textContent = isBn ? 'অনিশ্চিত' : 'Inconclusive';
+    resStatusPill.textContent = strings.inconclusive;
     resStatusPill.className = 'status-pill';
   } else {
-    resStatusPill.textContent = isBn ? 'সংক্রমিত' : 'Infected';
+    resStatusPill.textContent = strings.infected;
     resStatusPill.className = 'status-pill infected';
   }
 
-  pendingDiseaseRegions = isHealthy
-    ? []
-    : (data.diseaseRegions || data.disease_regions || data.regions || []);
+  pendingDiseaseRegions =
+    isHealthy || isInconclusive
+      ? []
+      : (data.diseaseRegions || data.disease_regions || data.regions || []);
   renderDiseaseRegions(pendingDiseaseRegions);
 
-  fillList(resSymptoms, data.symptoms, isBn);
-  fillList(resCauses, data.causes, isBn);
-  fillList(resTreatments, data.treatments, isBn);
-  fillList(resOrganic, data.organicRemedies, isBn);
-  fillList(resPreventions, data.preventions, isBn);
+  fillList(resSymptoms, data.symptoms, strings.emptyItem);
+  fillList(resCauses, data.causes, strings.emptyItem);
+  fillList(resTreatments, data.treatments, strings.emptyItem);
+  fillList(resOrganic, data.organicRemedies, strings.emptyItem);
+  fillList(resPreventions, data.preventions, strings.emptyItem);
 }
 
 function renderDiseaseRegions(regions) {
@@ -308,11 +450,11 @@ function renderDiseaseRegions(regions) {
     });
 }
 
-function fillList(el, items, isBn = false) {
+function fillList(el, items, emptyText) {
   el.replaceChildren();
   if (!Array.isArray(items) || items.length === 0) {
     const li = document.createElement('li');
-    li.textContent = isBn ? 'কোনো কিছুর প্রয়োজন নেই বা শনাক্ত হয়নি।' : 'None required or detected.';
+    li.textContent = emptyText;
     el.appendChild(li);
     return;
   }
@@ -322,6 +464,240 @@ function fillList(el, items, isBn = false) {
     el.appendChild(li);
   });
 }
+
+// =========================================================
+// VOICE READ-ALOUD (ENGLISH / HINDI / BENGALI)
+// =========================================================
+
+function buildSpokenReportText(data, lang) {
+  const joinItems = (arr) => (Array.isArray(arr) && arr.length ? arr.join('. ') : '');
+  if (lang === 'hi') {
+    return [
+      `पौधा: ${data.plantName || ''}`,
+      `स्थिति: ${data.conditionName || ''}`,
+      `स्वास्थ्य: ${data.healthStatus || ''}`,
+      `लक्षण: ${joinItems(data.symptoms)}`,
+      `कारण: ${joinItems(data.causes)}`,
+      `उपचार: ${joinItems(data.treatments)}`,
+      `जैविक उपाय: ${joinItems(data.organicRemedies)}`,
+      `रोकथाम: ${joinItems(data.preventions)}`
+    ].filter(Boolean).join('। ');
+  }
+  if (lang === 'bn') {
+    return [
+      `উদ্ভিদ: ${data.plantName || ''}`,
+      `অবস্থা: ${data.conditionName || ''}`,
+      `স্বাস্থ্য অবস্থা: ${data.healthStatus || ''}`,
+      `লক্ষণ: ${joinItems(data.symptoms)}`,
+      `কারণ: ${joinItems(data.causes)}`,
+      `প্রতিকার: ${joinItems(data.treatments)}`,
+      `জৈব সমাধান: ${joinItems(data.organicRemedies)}`,
+      `প্রতিরোধ: ${joinItems(data.preventions)}`
+    ].filter(Boolean).join('। ');
+  }
+  return [
+    `Plant: ${data.plantName || ''}`,
+    `Condition: ${data.conditionName || ''}`,
+    `Status: ${data.healthStatus || ''}`,
+    `Symptoms: ${joinItems(data.symptoms)}`,
+    `Causes: ${joinItems(data.causes)}`,
+    `Treatments: ${joinItems(data.treatments)}`,
+    `Organic remedies: ${joinItems(data.organicRemedies)}`,
+    `Preventions: ${joinItems(data.preventions)}`
+  ].filter(Boolean).join('. ');
+}
+
+function speakReport(overrideLang = null) {
+  const targetLang = overrideLang || getSelectedLanguage();
+  const strings = UI_STRINGS[targetLang] || UI_STRINGS.en;
+
+  if (!lastDiagnosisData || diagnosticContent.classList.contains('hidden')) {
+    alert(strings.nothingToRead);
+    return;
+  }
+  if (!('speechSynthesis' in window)) {
+    alert('Text-to-speech is not supported in this browser.');
+    return;
+  }
+
+  window.speechSynthesis.cancel();
+  const locale = SPEECH_LOCALE[targetLang] || 'en-IN';
+  const utterance = new SpeechSynthesisUtterance(buildSpokenReportText(lastDiagnosisData, targetLang));
+  utterance.lang = locale;
+
+  const voices = window.speechSynthesis.getVoices();
+  const matchedVoice =
+    voices.find((v) => v.lang.toLowerCase().startsWith(targetLang)) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith('en'));
+  if (matchedVoice) {
+    utterance.voice = matchedVoice;
+  }
+
+  utterance.onstart = () => updateReadButtonLabel(true);
+  utterance.onend = () => updateReadButtonLabel(false);
+  utterance.onerror = () => updateReadButtonLabel(false);
+
+  window.speechSynthesis.speak(utterance);
+}
+
+btnReadReport.addEventListener('click', () => {
+  if ('speechSynthesis' in window && window.speechSynthesis.speaking) {
+    window.speechSynthesis.cancel();
+    updateReadButtonLabel(false);
+    return;
+  }
+  speakReport();
+});
+
+// =========================================================
+// VOICE COMMAND ASSISTANT (ENGLISH / HINDI / BENGALI)
+// =========================================================
+
+const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognition = null;
+let isVoiceListening = false;
+
+function handleVoiceCommand(transcript) {
+  const raw = (transcript || '').trim();
+  const lower = raw.toLowerCase();
+  if (!lower) return;
+
+  setVoiceStatus(`"${raw}"`);
+
+  const wantsRead =
+    lower.includes('read') ||
+    lower.includes('speak') ||
+    raw.includes('पढ़') ||
+    raw.includes('सुना') ||
+    raw.includes('পড়') ||
+    raw.includes('শোনা');
+
+  // Switch language & convert existing report without re-analyzing image
+  if (lower.includes('hindi') || raw.includes('हिन्दी') || raw.includes('हिंदी')) {
+    langSelect.value = 'hi';
+    if (recognition) recognition.lang = 'hi-IN';
+    convertExistingReportLanguage('hi', wantsRead);
+    return;
+  }
+  if (lower.includes('bengali') || lower.includes('bangla') || raw.includes('বাংলা')) {
+    langSelect.value = 'bn';
+    if (recognition) recognition.lang = 'bn-IN';
+    convertExistingReportLanguage('bn', wantsRead);
+    return;
+  }
+  if (lower.includes('english') || lower.includes('अंग्रेजी') || raw.includes('ইংরেজি')) {
+    langSelect.value = 'en';
+    if (recognition) recognition.lang = 'en-IN';
+    convertExistingReportLanguage('en', wantsRead);
+    return;
+  }
+
+  // Snap photo if camera is already open
+  if (
+    !cameraModal.classList.contains('hidden') &&
+    (lower.includes('snap') || lower.includes('capture') || raw.includes('खींच') || raw.includes('তোলো'))
+  ) {
+    captureCameraPhoto();
+    return;
+  }
+
+  // Open camera
+  if (
+    lower.includes('camera') ||
+    lower.includes('photo') ||
+    raw.includes('कैमरा') ||
+    raw.includes('ক্যামেরা')
+  ) {
+    openCameraModal();
+    return;
+  }
+
+  // Add image from gallery / file picker
+  if (
+    lower.includes('gallery') ||
+    lower.includes('upload') ||
+    lower.includes('file') ||
+    raw.includes('गैलरी') ||
+    raw.includes('গ্যালারি') ||
+    raw.includes('ছবি')
+  ) {
+    fileInput.click();
+    return;
+  }
+
+  // Run diagnosis
+  if (
+    lower.includes('diagnose') ||
+    lower.includes('analyze') ||
+    lower.includes('check') ||
+    raw.includes('जांच') ||
+    raw.includes('দেখো') ||
+    raw.includes('পরীক্ষা')
+  ) {
+    runDiagnosis();
+    return;
+  }
+
+  // Read report aloud
+  if (wantsRead) {
+    speakReport();
+    return;
+  }
+
+  // Download / print PDF report in active language
+  if (
+    lower.includes('pdf') ||
+    lower.includes('print') ||
+    lower.includes('download') ||
+    raw.includes('पीडीएफ') ||
+    raw.includes('পিডিএফ')
+  ) {
+    window.print();
+  }
+}
+
+if (SpeechRecognitionAPI) {
+  recognition = new SpeechRecognitionAPI();
+  recognition.continuous = false;
+  recognition.interimResults = false;
+  recognition.lang = SPEECH_LOCALE[getSelectedLanguage()] || 'en-IN';
+
+  recognition.onstart = () => {
+    isVoiceListening = true;
+    voiceBtnLabel.textContent = 'Listening...';
+    const strings = UI_STRINGS[getSelectedLanguage()] || UI_STRINGS.en;
+    setVoiceStatus(strings.voiceListening);
+  };
+
+  recognition.onresult = (event) => {
+    const result = event.results[0] && event.results[0][0] ? event.results[0][0].transcript : '';
+    handleVoiceCommand(result);
+  };
+
+  recognition.onerror = (event) => {
+    console.warn('Speech recognition error:', event.error);
+  };
+
+  recognition.onend = () => {
+    isVoiceListening = false;
+    voiceBtnLabel.textContent = 'Voice Assistant';
+  };
+}
+
+btnVoiceToggle.addEventListener('click', () => {
+  const strings = UI_STRINGS[getSelectedLanguage()] || UI_STRINGS.en;
+  if (!recognition) {
+    alert(strings.voiceUnsupported);
+    return;
+  }
+  if (isVoiceListening) {
+    recognition.stop();
+    setVoiceStatus(strings.voiceStopped);
+  } else {
+    recognition.lang = SPEECH_LOCALE[getSelectedLanguage()] || 'en-IN';
+    recognition.start();
+  }
+});
 
 btnExport.addEventListener('click', () => {
   window.print();
