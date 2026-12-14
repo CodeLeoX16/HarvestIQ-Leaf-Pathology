@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from google import genai
 from google.genai import types
 from PIL import Image
+from pydantic import BaseModel
 
 try:
     from transformers import AutoImageProcessor, AutoModelForImageClassification
@@ -108,12 +109,25 @@ if TRANSFORMERS_AVAILABLE:
 
 
 def normalize_lang(language: Optional[str]) -> str:
-    return "bn" if language and str(language).strip().lower().startswith("bn") else "en"
+    val = (language or "").strip().lower()
+    if val.startswith("bn") or "bengali" in val or "bangla" in val or "বাংলা" in val:
+        return "bn"
+    if val.startswith("hi") or "hindi" in val or "हिन्दी" in val or "हिंदी" in val:
+        return "hi"
+    return "en"
+
+
+LANG_DISPLAY_NAMES = {
+    "en": "English",
+    "hi": "Hindi (हिन्दी)",
+    "bn": "Bengali (বাংলা)",
+}
 
 
 # =========================================================
-# 3. GEMINI DIAGNOSIS & ENRICHMENT HELPERS
+# 3. GEMINI DIAGNOSIS, TRANSLATION & ENRICHMENT HELPERS
 # =========================================================
+
 
 def diagnose_with_gemini(
     image_bytes: bytes,
@@ -124,30 +138,28 @@ def diagnose_with_gemini(
         return None
 
     lang = normalize_lang(language)
-    lang_instruction = (
-        "Write ALL text values in clear, natural Bengali (বাংলা), while keeping the exact English JSON keys."
-        if lang == "bn"
-        else "Write ALL text values in clear English, keeping the exact JSON keys."
-    )
+    lang_label = LANG_DISPLAY_NAMES[lang]
 
     prompt = f"""
 You are an expert plant pathologist and botanist.
 
-Analyze the uploaded leaf image from any tree, agricultural
-crop, fruit, or plant.
+Analyze the uploaded image.
 
-Identify the host plant and diagnose any visible pathology,
-pests, nutritional deficiencies, or healthy condition.
+Write ALL human-readable text values in clear, natural {lang_label}, while keeping the exact English JSON keys.
 
-{lang_instruction}
-
-Important:
-- Do not invent a disease if visual evidence is insufficient.
-- Do not confuse healthy foliage with infected foliage.
-- If the image is not a recognizable plant leaf, return
-  an inconclusive result.
-- Provide practical and scientifically responsible advice.
-- Do not claim certainty based only on an unclear image.
+Strict rules for unknown, unclear, or non-leaf images:
+- If the image is NOT a plant, crop, tree, or leaf (for example, a person, gadget, room, animal, document, or unrelated object), set:
+  "plantName": localized "Not a Plant Leaf",
+  "conditionName": localized "Unrecognized Specimen",
+  "healthStatus": "Inconclusive",
+  "pathogenType": "None",
+  "confidenceScore": 0.0,
+  "severityRating": "None",
+  "diseaseRegions": []
+- If the leaf is too blurry, dark, or ambiguous to identify reliably, set "healthStatus": "Inconclusive", "confidenceScore": 0.0, "severityRating": "None", and "diseaseRegions": []. Do not guess a random crop or invent a disease.
+- Do not confuse healthy foliage with infected foliage. When healthy, set "healthStatus": "Healthy" and "diseaseRegions": [].
+- When "healthStatus" is "Infected", identify up to 4 visible lesion/spot regions on the leaf and return their normalized bounding boxes (0.0 to 1.0 relative to image width and height) in "diseaseRegions", e.g.:
+  {{"x": 0.22, "y": 0.30, "width": 0.18, "height": 0.20, "label": "Lesion"}}
 
 Return ONLY a raw JSON object with this exact structure:
 
@@ -158,6 +170,9 @@ Return ONLY a raw JSON object with this exact structure:
   "pathogenType": "Fungal, Bacterial, Viral, Pest, Nutritional, or None",
   "confidenceScore": 95.0,
   "severityRating": "None or Mild or Moderate or Severe",
+  "diseaseRegions": [
+    {{"x": 0.2, "y": 0.25, "width": 0.15, "height": 0.15, "label": "Spot"}}
+  ],
   "symptoms": ["Detailed visual symptom 1", "Detailed visual symptom 2", "Detailed visual symptom 3"],
   "causes": ["Pathogen name or abiotic root cause 1", "Cause 2"],
   "treatments": ["Immediate chemical/physical action 1", "Action 2", "Action 3"],
@@ -173,7 +188,10 @@ Return ONLY a raw JSON object with this exact structure:
         raw_text = _generate_with_failover([prompt, image_part])
         if not raw_text:
             return None
-        return json.loads(raw_text)
+        parsed = json.loads(raw_text)
+        if not isinstance(parsed.get("diseaseRegions"), list):
+            parsed["diseaseRegions"] = []
+        return parsed
     except Exception as err:
         print(f"Gemini Universal Diagnostics Error: {err}")
         return None
@@ -186,6 +204,7 @@ def enrich_local_prediction(
     language: str = "en",
 ) -> Dict[str, Any]:
     lang = normalize_lang(language)
+    lang_label = LANG_DISPLAY_NAMES[lang]
 
     if is_healthy:
         if lang == "bn":
@@ -204,6 +223,24 @@ def enrich_local_prediction(
                 ],
                 "preventions": [
                     "নিয়মিত পাতা পরীক্ষা করুন এবং গাছের গোড়া আগাছামুক্ত রাখুন।"
+                ],
+            }
+        if lang == "hi":
+            return {
+                "symptoms": [
+                    "पत्ती के ऊतक सामान्य और ताज़ा हैं, क्लोरोफिल का वितरण संतुलित है और किनारे स्वस्थ हैं।"
+                ],
+                "causes": [
+                    "पर्याप्त धूप, मिट्टी में संतुलित नमी और उचित पोषण।"
+                ],
+                "treatments": [
+                    "नियमित सिंचाई और संतुलित एन-पी-के (N-P-K) उर्वरक चक्र जारी रखें।"
+                ],
+                "organicRemedies": [
+                    "जैविक वृद्धि के लिए कम्पोस्ट टी या समुद्री शैवाल (सी-केल्प) स्प्रे का उपयोग करें।"
+                ],
+                "preventions": [
+                    "कीटों के लिए पत्तियों की नियमित जांच करें और पौधे के आसपास खरपतवार न होने दें।"
                 ],
             }
         return {
@@ -225,11 +262,6 @@ def enrich_local_prediction(
         }
 
     if ai_clients:
-        lang_rule = (
-            "Write every string value in natural Bengali (বাংলা), keeping the exact English JSON keys."
-            if lang == "bn"
-            else "Write every string value in clear English, keeping the exact English JSON keys."
-        )
         prompt = f"""
 You are an expert agricultural scientist.
 
@@ -238,7 +270,7 @@ Provide a practical treatment prescription for:
 Plant: {plant}
 Detected condition: {disease}
 
-{lang_rule}
+Write every string value in natural {lang_label}, keeping the exact English JSON keys.
 
 Strictly return JSON with these keys:
 
@@ -276,6 +308,25 @@ Strictly return JSON with these keys:
             ],
         }
 
+    if lang == "hi":
+        return {
+            "symptoms": [
+                "पत्तियों पर धब्बे, सूखे घाव या किनारों पर पीलापन दिखाई दे रहा है।"
+            ],
+            "causes": [
+                "नमी और पत्तियों के गीले रहने के कारण फफूंद या जीवाणु संक्रमण।"
+            ],
+            "treatments": [
+                "प्रभावित पत्तियों या टहनियों की छंटाई करें और अनुमोदित कॉपर हाइड्रॉक्साइड या फफूंदनाशक का छिड़काव करें।"
+            ],
+            "organicRemedies": [
+                "0.5% कोल्ड-प्रेस्ड नीम तेल या पोटैशियम बाइकार्बोनेट घोल का छिड़काव करें।"
+            ],
+            "preventions": [
+                "ड्रिप सिंचाई अपनाएं और हवा के संचार के लिए पौधों के बीच उचित दूरी रखें।"
+            ],
+        }
+
     return {
         "symptoms": [
             "Visible lesions, necrotic leaf spots, or chlorotic foliage margins."
@@ -295,9 +346,89 @@ Strictly return JSON with these keys:
     }
 
 
+def _inconclusive_fallback(lang: str) -> Dict[str, Any]:
+    if lang == "bn":
+        return {
+            "plantName": "অশনাক্ত উদ্ভিদ / নমুনা",
+            "conditionName": "নমুনাটি মডেলের আওতার বাইরে",
+            "healthStatus": "Inconclusive",
+            "pathogenType": "None",
+            "confidenceScore": 0.0,
+            "severityRating": "None",
+            "diseaseRegions": [],
+            "symptoms": [
+                "ছবিটি কোনো উদ্ভিদের পাতা হিসেবে স্পষ্টভাবে শনাক্ত করা যায়নি।"
+            ],
+            "causes": [
+                "নমুনাটি পাতা নয় অথবা ছবিটি অস্পষ্ট ও ডায়াগনসিস পরিষেবা অনুপলব্ধ।"
+            ],
+            "treatments": [
+                "স্পষ্ট আলোয় পুরো পাতা ও দৃশ্যমান লক্ষণসহ অন্য একটি ছবি দিয়ে চেষ্টা করুন।"
+            ],
+            "organicRemedies": [
+                "নির্ভরযোগ্য রোগ নির্ণয় ছাড়া কোনো চিকিৎসা পরামর্শ দেওয়া সম্ভব নয়।"
+            ],
+            "preventions": [
+                "স্বাভাবিক প্রাকৃতিক আলোয় পাতাটি মাঝখানে রেখে ছবি তুলুন।"
+            ],
+        }
+
+    if lang == "hi":
+        return {
+            "plantName": "अज्ञात पौधा / नमूना",
+            "conditionName": "अस्पष्ट या अमान्य नमूना",
+            "healthStatus": "Inconclusive",
+            "pathogenType": "None",
+            "confidenceScore": 0.0,
+            "severityRating": "None",
+            "diseaseRegions": [],
+            "symptoms": [
+                "अपलोड की गई छवि को पौधे की पत्ती के रूप में स्पष्ट रूप से पहचाना नहीं जा सका।"
+            ],
+            "causes": [
+                "छवि पत्ती की नहीं है या धुंधली है, अथवा डायग्नोसिस सेवा उपलब्ध नहीं है।"
+            ],
+            "treatments": [
+                "स्पष्ट रोशनी में पूरी पत्ती और लक्षणों की दूसरी स्पष्ट तस्वीर अपलोड करें।"
+            ],
+            "organicRemedies": [
+                "सटीक पहचान के बिना उपचार की सिफारिश उपलब्ध नहीं है।"
+            ],
+            "preventions": [
+                "प्राकृतिक रोशनी में पत्ती को केंद्र में रखकर फोटो लें।"
+            ],
+        }
+
+    return {
+        "plantName": "Unrecognized Specimen",
+        "conditionName": "Specimen Out of Model Scope",
+        "healthStatus": "Inconclusive",
+        "pathogenType": "None",
+        "confidenceScore": 0.0,
+        "severityRating": "None",
+        "diseaseRegions": [],
+        "symptoms": [
+            "The uploaded image could not be reliably identified as a plant leaf."
+        ],
+        "causes": [
+            "The image may not show foliage, is too blurry, or diagnosis services are unavailable."
+        ],
+        "treatments": [
+            "Upload a clear close-up photo showing the leaf blade and visible symptoms."
+        ],
+        "organicRemedies": [
+            "No treatment recommendation is available without a reliable diagnosis."
+        ],
+        "preventions": [
+            "Ensure leaves are centered under clear natural lighting."
+        ],
+    }
+
+
 # =========================================================
-# 4. DIAGNOSIS ENDPOINT (GEMINI FIRST, LOCAL MODEL FALLBACK)
+# 4. DIAGNOSIS & POST-REPORT TRANSLATION ENDPOINTS
 # =========================================================
+
 
 @app.post("/api/diagnose")
 async def diagnose_leaf(
@@ -309,14 +440,14 @@ async def diagnose_leaf(
     if not leafImage.content_type or not leafImage.content_type.startswith("image/"):
         raise HTTPException(
             status_code=400,
-            detail="আপলোড করা ফাইলটি বৈধ ছবি নয়।" if lang == "bn" else "The uploaded file is not a valid image.",
+            detail="The uploaded file is not a valid image.",
         )
 
     image_bytes = await leafImage.read()
     if not image_bytes:
         raise HTTPException(
             status_code=400,
-            detail="আপলোড করা ছবিটি খালি।" if lang == "bn" else "Uploaded image is empty.",
+            detail="Uploaded image is empty.",
         )
 
     try:
@@ -324,10 +455,10 @@ async def diagnose_leaf(
     except Exception:
         raise HTTPException(
             status_code=400,
-            detail="আপলোড করা ছবিটি পড়া যাচ্ছে না।" if lang == "bn" else "Unable to read the uploaded image.",
+            detail="Unable to read the uploaded image.",
         )
 
-    # Step 1: Universal Gemini diagnosis first
+    # Step 1: Universal Gemini diagnosis first (handles all crops, unknown images, and lesion boxes)
     if ai_clients:
         print("Routing specimen to Gemini Universal Diagnostician first...")
         gemini_result = diagnose_with_gemini(
@@ -382,6 +513,11 @@ async def diagnose_leaf(
                             if is_healthy
                             else ("Severe" if conf_percentage > 85 else "Moderate")
                         ),
+                        "diseaseRegions": (
+                            []
+                            if is_healthy
+                            else [{"x": 0.25, "y": 0.25, "width": 0.5, "height": 0.5, "label": disease_name}]
+                        ),
                         "symptoms": enriched.get("symptoms", []),
                         "causes": enriched.get("causes", []),
                         "treatments": enriched.get("treatments", []),
@@ -392,59 +528,50 @@ async def diagnose_leaf(
         except Exception as err:
             print("Local model fallback error:", err)
 
-    # Step 3: Final fallback response
-    if lang == "bn":
-        return JSONResponse(
-            content={
-                "plantName": "অশনাক্ত উদ্ভিদ / নমুনা",
-                "conditionName": "নমুনাটি মডেলের আওতার বাইরে",
-                "healthStatus": "Inconclusive",
-                "pathogenType": "None",
-                "confidenceScore": 0.0,
-                "severityRating": "None",
-                "symptoms": [
-                    "স্থানীয় মডেল বা জেমিনি এই নমুনাটি শনাক্ত করতে পারেনি।"
-                ],
-                "causes": [
-                    "নমুনাটি অসমর্থিত হতে পারে অথবা ডায়াগনসিস পরিষেবা সাময়িকভাবে অনুপলব্ধ।"
-                ],
-                "treatments": [
-                    "স্পষ্ট আলোয় পুরো পাতা ও দৃশ্যমান লক্ষণসহ অন্য একটি ছবি দিয়ে চেষ্টা করুন।"
-                ],
-                "organicRemedies": [
-                    "নির্ভরযোগ্য রোগ নির্ণয় ছাড়া কোনো চিকিৎসা পরামর্শ দেওয়া সম্ভব নয়।"
-                ],
-                "preventions": [
-                    "স্বাভাবিক প্রাকৃতিক আলোয় পাতাটি মাঝখানে রেখে ছবি তুলুন।"
-                ],
-            }
-        )
+    # Step 3: Final fallback response for unknown/unrecognized images
+    return JSONResponse(content=_inconclusive_fallback(lang))
 
-    return JSONResponse(
-        content={
-            "plantName": "Unrecognized Tree / Specimen",
-            "conditionName": "Specimen Out of Model Scope",
-            "healthStatus": "Inconclusive",
-            "pathogenType": "None",
-            "confidenceScore": 0.0,
-            "severityRating": "None",
-            "symptoms": [
-                "The uploaded specimen could not be classified by the local model or Gemini."
-            ],
-            "causes": [
-                "The specimen may be unsupported or the diagnosis services may be unavailable."
-            ],
-            "treatments": [
-                "Try another clear image showing the entire leaf and its visible symptoms."
-            ],
-            "organicRemedies": [
-                "No treatment recommendation is available without a reliable diagnosis."
-            ],
-            "preventions": [
-                "Ensure leaves are centered under clear natural lighting."
-            ],
-        }
-    )
+
+class TranslateReportRequest(BaseModel):
+    report: Dict[str, Any]
+    target_language: str = "en"
+
+
+@app.post("/api/translate-report")
+async def translate_report(payload: TranslateReportRequest):
+    target_lang = normalize_lang(payload.target_language)
+    report_data = payload.report or {}
+
+    if not ai_clients:
+        return JSONResponse(content=report_data)
+
+    target_label = LANG_DISPLAY_NAMES[target_lang]
+
+    prompt = f"""
+Translate all human-readable string values in the following plant pathology JSON report into {target_label}.
+
+Rules:
+- Keep the exact JSON structure and keys unchanged.
+- Keep numeric values like confidenceScore and bounding-box numbers (x, y, width, height) unchanged.
+- Translate "label" inside diseaseRegions if present.
+- Do not re-diagnose or invent new facts; accurately translate the existing report content into {target_label}.
+- Return ONLY valid JSON.
+
+Report JSON:
+{json.dumps(report_data, ensure_ascii=False)}
+"""
+    raw_text = _generate_with_failover(prompt)
+    if not raw_text:
+        return JSONResponse(content=report_data)
+
+    try:
+        translated = json.loads(raw_text)
+        if not isinstance(translated.get("diseaseRegions"), list):
+            translated["diseaseRegions"] = report_data.get("diseaseRegions", [])
+        return JSONResponse(content=translated)
+    except Exception as err:
+        print(f"Report translation parse error: {err}")
+        return JSONResponse(content=report_data)
 
 
 # =========================================================
