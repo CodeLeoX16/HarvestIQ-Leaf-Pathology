@@ -64,7 +64,7 @@ def _generate_with_failover(contents: Any) -> Optional[str]:
     for i, client in enumerate(ai_clients):
         try:
             response = client.models.generate_content(
-                model="gemini-2.5-flash",
+                model="gemini-3.5-flash-lite",
                 contents=contents,
                 config={"response_mime_type": "application/json"},
             )
@@ -543,34 +543,49 @@ async def translate_report(payload: TranslateReportRequest):
     report_data = payload.report or {}
 
     if not ai_clients:
+        print("Translate skipped: no Gemini clients configured.")
         return JSONResponse(content=report_data)
 
     target_label = LANG_DISPLAY_NAMES[target_lang]
+    script_rule = (
+        "Every string value in plantName, conditionName, healthStatus, pathogenType, severityRating, symptoms, causes, treatments, organicRemedies, preventions, and diseaseRegions[].label MUST be written in Bengali script (বাংলা). Do NOT leave sentences or headings in English."
+        if target_lang == "bn"
+        else f"Every human-readable string value MUST be written in {target_label}."
+    )
 
     prompt = f"""
-Translate all human-readable string values in the following plant pathology JSON report into {target_label}.
+Translate the following JSON plant pathology report into {target_label}.
+
+{script_rule}
 
 Rules:
-- Keep the exact JSON structure and keys unchanged.
-- Keep numeric values like confidenceScore and bounding-box numbers (x, y, width, height) unchanged.
-- Translate "label" inside diseaseRegions if present.
-- Do not re-diagnose or invent new facts; accurately translate the existing report content into {target_label}.
-- Return ONLY valid JSON.
+- Keep the exact JSON keys and structure unchanged.
+- Keep numbers (confidenceScore, x, y, width, height) unchanged.
+- Do not re-analyze an image or add extra commentary outside the JSON object.
+- Return ONLY raw JSON.
 
-Report JSON:
+Input JSON:
 {json.dumps(report_data, ensure_ascii=False)}
 """
     raw_text = _generate_with_failover(prompt)
     if not raw_text:
+        print("Translate failed: empty response from Gemini failover.")
         return JSONResponse(content=report_data)
 
     try:
-        translated = json.loads(raw_text)
+        cleaned = raw_text.strip()
+        if cleaned.startswith("```"):
+            cleaned = cleaned.split("\n", 1)[-1]
+            if cleaned.endswith("```"):
+                cleaned = cleaned.rsplit("```", 1)[0]
+        translated = json.loads(cleaned.strip())
+        if not isinstance(translated, dict):
+            return JSONResponse(content=report_data)
         if not isinstance(translated.get("diseaseRegions"), list):
             translated["diseaseRegions"] = report_data.get("diseaseRegions", [])
         return JSONResponse(content=translated)
     except Exception as err:
-        print(f"Report translation parse error: {err}")
+        print(f"Report translation parse error: {err} | Raw: {raw_text[:300]}")
         return JSONResponse(content=report_data)
 
 
